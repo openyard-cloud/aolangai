@@ -200,7 +200,10 @@ test("terminalTitlesOsascriptArgs: exactly the script, one -e per line, and it n
 
 test("agy: login runs agy itself, start runs it in the folder, resume continues the conversation; no CLAUDE_CONFIG_DIR anywhere", () => {
   const script = (args: string[]) => args[1]!;
-  expect(script(agyLoginOsascriptArgs("/Users/x/.local/bin/agy"))).toBe(`tell application "Terminal" to do script "'/Users/x/.local/bin/agy'"`);
+  // Print mode in an empty folder of the app: agy logs in if it must, shows the quota, and never asks to trust a folder.
+  expect(script(agyLoginOsascriptArgs("/Users/x/.local/bin/agy", "/Users/x/Library/Application Support/aolangai/agy-login"))).toBe(
+    `tell application "Terminal" to do script "cd '/Users/x/Library/Application Support/aolangai/agy-login' && '/Users/x/.local/bin/agy' -p /usage"`,
+  );
   expect(script(agyStartOsascriptArgs("/Users/x/.local/bin/agy", "/work/my project"))).toBe(`tell application "Terminal" to do script "cd '/work/my project' && '/Users/x/.local/bin/agy'"`);
   expect(agyResumeOsascriptArgs("/Users/x/.local/bin/agy", "/work/my project", "conv-1")).toEqual([
     "-e",

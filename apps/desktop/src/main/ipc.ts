@@ -373,7 +373,12 @@ export function createApi(deps: ApiDeps): MainApi {
 
     async loginAccount(id) {
       const account = accountOrThrow(id);
-      if (providerOf(account) === "antigravity") return void (await deps.runOsascript(agyLoginOsascriptArgs(agyOrThrow())));
+      if (providerOf(account) === "antigravity") {
+        const agy = agyOrThrow();
+        const folder = path.join(deps.userData, "agy-login");
+        fs.mkdirSync(folder, { recursive: true });
+        return void (await deps.runOsascript(agyLoginOsascriptArgs(agy, folder)));
+      }
       const claude = claudeOrThrow();
       ensureProfileDir(account);
       autoInstall(); // the config dir may exist only now; never throws, so it cannot stop the login

@@ -1752,11 +1752,13 @@ test("saveAccount: a claude account that is edited keeps provider claude, and a 
   await expect(s.api.saveAccount(newGemini())).resolves.toMatchObject({ provider: "antigravity" });
 });
 
-test("loginAccount on a Gemini account opens Terminal running agy; claude is not needed", async () => {
+test("loginAccount on a Gemini account opens Terminal running agy /usage in an empty app folder (no folder trust asked); claude is not needed", async () => {
   const s = setup({ claude: null });
   const g = await s.api.saveAccount(newGemini());
   await s.api.loginAccount(g.id);
-  expect(s.osascripts).toEqual([agyLoginOsascriptArgs(AGY)]);
+  const folder = path.join(s.deps.userData, "agy-login");
+  expect(fs.statSync(folder).isDirectory()).toBe(true);
+  expect(s.osascripts).toEqual([agyLoginOsascriptArgs(AGY, folder)]);
   expect(s.osascripts[0]![1]).toContain(`'${AGY}'`);
   expect(s.osascripts[0]![1]).not.toContain("CLAUDE_CONFIG_DIR");
   s.found.agy = null;
