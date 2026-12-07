@@ -7,6 +7,7 @@ import {
   createUsageFetcher,
   dispatch,
   findExecutable,
+  providerOf,
   processStart,
   usedPct,
   callerOfRun,
@@ -165,7 +166,7 @@ export async function runCommand(o: RunOptions, c: RunContext): Promise<number> 
     );
   const refused = (e: unknown) => {
     if (!(e instanceof DispatchRefused)) throw e;
-    const detail = (id: string) => ({ usedPct: usedPct(repos.status.get(id)), reservePct: repos.accounts.get(id)?.reservePct ?? 90 });
+    const detail = (id: string) => ({ usedPct: usedPct(repos.status.get(id)), reservePct: repos.accounts.get(id)?.reservePct ?? 90, provider: providerOf(repos.accounts.get(id) ?? {}) });
     io.err(refusalLines(e.code, e.message, e.exclusions, detail, repos.settings.getLimits(), Date.now()).join("\n") + "\n");
   };
   const accountName = (r: Run) => repos.accounts.get(r.accountId)?.name ?? r.accountId;

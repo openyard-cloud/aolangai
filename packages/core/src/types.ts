@@ -1,4 +1,9 @@
 /** A Claude subscription account the dispatcher can run work on. */
+/** Which CLI runs an account: Claude Code, or Google's `agy` (shown as "Gemini (Antigravity)"). */
+export type Provider = "claude" | "antigravity";
+/** An account saved before providers existed has none and is a Claude account. */
+export const providerOf = (a: Pick<Account, "provider">): Provider => a.provider ?? "claude";
+
 export interface Account {
   id: string;
   name: string;
@@ -13,6 +18,8 @@ export interface Account {
   reservePct: number; // default 90
   /** Passed as --permission-mode; undefined = DEFAULT_PERMISSION_MODE. */
   permissionMode?: string;
+  /** undefined reads as "claude"; repos always set it on read. */
+  provider?: Provider;
 }
 
 /** One plan-quota window of an account. Times are ms since epoch. */

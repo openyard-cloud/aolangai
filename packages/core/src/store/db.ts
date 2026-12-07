@@ -96,6 +96,8 @@ export const MIGRATIONS: string[] = [
    ALTER TABLE runs ADD COLUMN caller_kind TEXT; ALTER TABLE runs ADD COLUMN caller_account_id TEXT;`,
   // 8: when the owner hid a finished run from its lane; the row stays.
   `ALTER TABLE runs ADD COLUMN hidden_at INTEGER;`,
+  // 9: which CLI runs the account (claude, or antigravity for Gemini through agy).
+  `ALTER TABLE accounts ADD COLUMN provider TEXT NOT NULL DEFAULT 'claude';`,
 ];
 
 /** Opens (or creates) the database and brings its schema up to date. Use ":memory:" in tests. */

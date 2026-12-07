@@ -1332,7 +1332,7 @@ test("scan: excludePids are the workerPids of running runs, not the pids of fini
   await api.scan();
   expect(scans).toHaveLength(1);
   expect(scans[0]!.excludePids).toEqual([111]);
-  expect(scans[0]!.accounts).toEqual([a]);
+  expect(scans[0]!.accounts).toEqual([{ ...a, provider: "claude" }]);
 });
 
 test("two scans in a row while the first is unfinished call scanSessions once; once it is done a new scan works", async () => {

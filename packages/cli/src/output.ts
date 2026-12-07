@@ -1,7 +1,7 @@
 // Everything the command prints, as pure functions. Lines starting with `[aolangai]` go to stderr; stdout is only the
 // worker's answer (and the denials paragraph) and the output of `status`. Another program reads these strings.
 import path from "node:path";
-import { limitedUntil, usedPct, type Account, type AccountStatus, type Exclusion, type Limits, type QuotaWindow, type RefuseCode, type Run } from "@aolangai/core";
+import { limitedUntil, providerOf, usedPct, type Account, type AccountStatus, type Exclusion, type Limits, type Provider, type QuotaWindow, type RefuseCode, type Run } from "@aolangai/core";
 
 export const PREFIX = "[aolangai] ";
 
@@ -72,6 +72,7 @@ export const stoppedLine = (runId: number) => `${PREFIX}run #${runId} stopped`;
 export interface AccountDetail {
   usedPct?: number;
   reservePct: number;
+  provider: Provider;
 }
 
 function exclusionText(e: Exclusion, detail: AccountDetail, now: number): string {
@@ -90,6 +91,10 @@ function exclusionText(e: Exclusion, detail: AccountDetail, now: number): string
       return "not logged in";
     case "no-plan":
       return "cannot use its Claude plan (payment past due or plan ended?)";
+    case "named-only":
+      return "only when named (--account)";
+    case "not-installed":
+      return `${detail.provider === "antigravity" ? "agy" : "claude"} not installed`;
   }
 }
 
@@ -124,6 +129,7 @@ export interface StatusAccount {
   id: string;
   name: string;
   accepting: boolean;
+  provider: Provider;
   usedPct: number | null;
   fiveHour: QuotaWindow | null;
   sevenDay: QuotaWindow | null;
@@ -167,6 +173,7 @@ export function statusReport(accounts: Account[], statuses: AccountStatus[], run
         id: a.id,
         name: a.name,
         accepting: a.accepting,
+        provider: providerOf(a),
         usedPct: usedPct(s) ?? null,
         fiveHour: s?.fiveHour ?? null,
         sevenDay: s?.sevenDay ?? null,
@@ -199,7 +206,7 @@ export function statusText(report: StatusReport, now: number): string[] {
       ...a.models.map((m) => `${oneLine(m.name)} ${pct(m)}`),
     ].filter((x): x is string => x !== undefined);
     const fields = [
-      oneLine(a.name),
+      oneLine(a.name) + (a.provider === "antigravity" ? " (Gemini)" : ""),
       a.accepting ? "accepting" : "not accepting",
       // Without a plan, the numbers kept from before say nothing about the account.
       ...(a.cannotRun === "no-plan" ? [] : [quota.length > 0 ? quota.join(" · ") : "no data yet"]),

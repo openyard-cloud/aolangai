@@ -104,9 +104,26 @@ test("migration 7 adds the caller columns", () => {
 
 test("migration 8 adds hidden_at to runs", () => {
   const db = openDb(":memory:");
-  expect(MIGRATIONS).toHaveLength(8);
-  expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 8 });
   const cols = (db.prepare("PRAGMA table_info(runs)").all() as { name: string }[]).map((c) => c.name);
   expect(cols).toContain("hidden_at");
   db.close();
+});
+
+test("migration 9 adds provider to accounts; an older row reads as claude", () => {
+  expect(MIGRATIONS).toHaveLength(9);
+  const db = openDb(":memory:");
+  expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 9 });
+  const cols = (db.prepare("PRAGMA table_info(accounts)").all() as { name: string }[]).map((c) => c.name);
+  expect(cols).toContain("provider");
+  db.close();
+
+  const file = tmpFile();
+  const old = new DatabaseSync(file);
+  for (let v = 0; v < 8; v++) old.exec(MIGRATIONS[v]!);
+  old.exec("PRAGMA user_version = 8");
+  old.exec("INSERT INTO accounts (id, name, accepting, allowed_dirs, reserve_pct) VALUES ('a1', 'A', 1, '[]', 90)");
+  old.close();
+  const upgraded = openDb(file);
+  expect(upgraded.prepare("SELECT provider FROM accounts WHERE id = 'a1'").get()).toEqual({ provider: "claude" });
+  upgraded.close();
 });
