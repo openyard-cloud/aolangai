@@ -27,6 +27,8 @@ export {
   type ClaudeOutcome,
   type ClaudeRunRequest,
 } from "./runs/claude-run.js";
+export { DEFAULT_AGY_MODE, READ_ONLY_AGY_MODE, agyArgs, agyEnv, runAgy, type AgyRunRequest } from "./runs/agy-run.js";
+export { superviseProcess, type ProcessSpec, type SuperviseOptions, type WorkerLabel, type WorkerOutcome } from "./runs/supervise.js";
 export { DispatchRefused, dispatch, isNoPlanError, type DispatchDeps, type DispatchRequest, type RefuseCode } from "./runs/dispatch.js";
 export { LOST_DISPATCHER, processStart, stopAll, stopRun, sweepDeadRuns, type ControlOptions } from "./runs/control.js";
 export { MARKER, defaultInstallPaths, install, installShim, installSkill, installStatus, shimStatus, shimText, skillStatus, type CliRuntime, type FileStatus, type InstallPaths, type InstallStatus } from "./install.js";

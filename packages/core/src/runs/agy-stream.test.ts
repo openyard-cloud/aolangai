@@ -1,0 +1,116 @@
+import { describe, expect, it } from "vitest";
+import { createAgyStreamReader } from "./agy-stream.js";
+
+const init = (id = "conv-1") => ({ event: "init", conversation_id: id });
+const tool = (tool_name: string, parameters: unknown, state = "ACTIVE") => ({
+  event: "step_update", step_type: "tool", tool_name, tool_info: { parameters }, state,
+});
+const response = (extra: object = {}) => ({ event: "step_update", step_type: "agent_response", ...extra });
+const success = (extra: object = {}) => ({
+  event: "result", status: "SUCCESS", response: "hello there\n", usage: { input_tokens: 11_621, output_tokens: 27 }, ...extra,
+});
+
+function read(lines: unknown[]) {
+  const events: { kind: string; text: string }[] = [];
+  const reader = createAgyStreamReader((e) => events.push(e));
+  for (const l of lines) reader.feed(typeof l === "string" ? l : JSON.stringify(l));
+  return { reader, events };
+}
+
+describe("createAgyStreamReader", () => {
+  it("reads a normal run: session, tool steps, one text event, done with tokens", () => {
+    const { reader, events } = read([
+      init(),
+      { event: "step_update", step_type: "user_input", state: "DONE" },
+      tool("write_file", { Path: "/x/hello.txt", Content: "hi" }),
+      tool("write_file", { Path: "/x/hello.txt" }, "DONE"),
+      tool("run_command", { CommandLine: "ls" }),
+      response({ state: "ACTIVE", text_delta: "hello there" }),
+      response({ state: "ACTIVE", text_delta: "\n" }),
+      response({ state: "DONE", usage: { input_tokens: 1_000, cache_read_tokens: 500 } }),
+      success(),
+    ]);
+    expect(reader.sessionId()).toBe("conv-1");
+    expect(events).toEqual([
+      { kind: "tool", text: "write_file(/x/hello.txt)" },
+      { kind: "tool", text: "run_command(ls)" },
+      { kind: "text", text: "hello there" },
+    ]);
+    expect(reader.result()).toEqual({
+      kind: "done", result: "hello there\n", sessionId: "conv-1", denials: [],
+      inputTokens: 11_621, outputTokens: 27, contextTokens: 1_500,
+    });
+    expect(reader.succeeded()).toBe(true);
+    expect(reader.foreignKeySource()).toBeUndefined();
+  });
+
+  it("prefers CommandLine, then Path, then AbsolutePath, and cuts the argument to 80", () => {
+    const { events } = read([
+      tool("a", { Path: "/p", CommandLine: "make" }),
+      tool("b", { AbsolutePath: "/abs", Other: "x" }),
+      tool("c", { Other: "x" }),
+      tool("d", { CommandLine: "x".repeat(200) }),
+      tool("e", undefined),
+    ]);
+    expect(events.map((e) => e.text)).toEqual(["a(make)", "b(/abs)", "c(x)", `d(${"x".repeat(79)}…)`, "e()"]);
+  });
+
+  it("leaves tokens undefined when agy gave no usage", () => {
+    const { reader } = read([init(), { event: "result", status: "SUCCESS", response: "ok" }]);
+    expect(reader.result()).toEqual({ kind: "done", result: "ok", sessionId: "conv-1", denials: [], inputTokens: undefined, outputTokens: undefined, contextTokens: undefined });
+  });
+
+  it("reports denied actions by display name, else action", () => {
+    const { reader } = read([
+      init(),
+      success({ denied_actions: [{ action: "command", display_name: "Bash" }, { action: "web" }, "junk", { display_name: 5 }] }),
+    ]);
+    expect(reader.result()).toMatchObject({ kind: "done", denials: ["Bash", "web"] });
+  });
+
+  it("reads a quota-like error as limited", () => {
+    const { reader } = read([init(), { event: "result", status: "ERROR", error: "RESOURCE_EXHAUSTED: weekly quota" }]);
+    expect(reader.result()).toEqual({ kind: "limited", message: "RESOURCE_EXHAUSTED: weekly quota", sessionId: "conv-1" });
+    expect(reader.succeeded()).toBe(false);
+  });
+
+  it.each(["rate limit reached", "Error 429", "usage limit", "quota exceeded"])("treats %s as limited", (error) => {
+    expect(read([{ event: "result", status: "ERROR", error }]).reader.result()).toMatchObject({ kind: "limited", message: error });
+  });
+
+  it("reads any other error as failed, and a missing error text has a default", () => {
+    expect(read([init(), { event: "result", status: "ERROR", error: "boom" }]).reader.result()).toEqual({ kind: "failed", error: "boom", sessionId: "conv-1" });
+    expect(read([{ event: "result", status: "ERROR" }]).reader.result()).toEqual({ kind: "failed", error: "agy reported an error", sessionId: undefined });
+  });
+
+  it("reads interrupted as failed with that text", () => {
+    expect(read([init(), { event: "result", status: "ERROR", error: "interrupted" }]).reader.result()).toEqual({ kind: "failed", error: "interrupted", sessionId: "conv-1" });
+  });
+
+  it("ignores junk lines, unknown events and wrongly typed fields", () => {
+    const { reader, events } = read([
+      "", "Warning: odd", "{broken", "[1,2]", "null", { event: "other" }, { nothing: true },
+      { event: "init", conversation_id: 7 },
+      { event: "step_update", step_type: "tool", state: "ACTIVE", tool_name: 5, tool_info: "x" },
+      { event: "step_update", step_type: "agent_response", state: "ACTIVE", text_delta: 3 },
+      { event: "step_update", step_type: "agent_response", state: "DONE", usage: "x" },
+      { event: "step_update", step_type: 4, state: {} },
+      { event: "result", status: "SUCCESS", response: 9, usage: { input_tokens: "1", output_tokens: null }, denied_actions: "no" },
+    ]);
+    expect(reader.sessionId()).toBeUndefined();
+    expect(events).toEqual([{ kind: "tool", text: "tool()" }]);
+    expect(reader.result()).toEqual({ kind: "done", result: "", sessionId: "", denials: [], inputTokens: undefined, outputTokens: undefined, contextTokens: undefined });
+  });
+
+  it("has no result before a result line, and an unknown status is not a result", () => {
+    expect(read([init()]).reader.result()).toBeUndefined();
+    expect(read([{ event: "result", status: "WEIRD" }]).reader.result()).toBeUndefined();
+  });
+
+  it("does not let a throwing display callback break the run", () => {
+    const reader = createAgyStreamReader(() => { throw new Error("ui"); });
+    reader.feed(JSON.stringify(tool("run_command", { CommandLine: "ls" })));
+    reader.feed(JSON.stringify(success()));
+    expect(reader.result()).toMatchObject({ kind: "done" });
+  });
+});
