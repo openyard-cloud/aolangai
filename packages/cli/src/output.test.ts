@@ -218,7 +218,7 @@ describe("status", () => {
     const report = statusReport(accounts, statuses, [], now);
     expect(report.accounts.map((a) => a.cannotRun)).toEqual(["no-plan", "not-logged-in", null]);
     expect(statusText(report, now)).toEqual([
-      "B  accepting  week 38%  cannot use its Claude plan  running 0",
+      "B  accepting  cannot use its Claude plan  running 0",
       "C  accepting  no data yet  not logged in  running 0",
       "D  accepting  5h 10%  running 0",
     ]);

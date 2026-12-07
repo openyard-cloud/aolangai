@@ -58,10 +58,12 @@ test("`claude auth status` gets the shared child environment: no login override,
   }
 });
 
-test("a check that only sees a login keeps a no-plan mark; any other answer replaces it", () => {
+test("a check that sees a login, or fails, keeps a no-plan mark; logged out or not installed replaces it", () => {
   const noPlan = { state: "no-plan" as const, detail: "payment past due", checkedAt: 1 };
   expect(mergeChecked(noPlan, { state: "connected", detail: "pro", checkedAt: 2 })).toEqual(noPlan);
+  expect(mergeChecked(noPlan, { state: "error", detail: "timed out", checkedAt: 2 })).toEqual(noPlan);
   expect(mergeChecked(noPlan, { state: "not-logged-in", checkedAt: 2 })).toEqual({ state: "not-logged-in", checkedAt: 2 });
+  expect(mergeChecked(noPlan, { state: "not-installed", checkedAt: 2 })).toEqual({ state: "not-installed", checkedAt: 2 });
   expect(mergeChecked(undefined, { state: "connected", checkedAt: 2 })).toEqual({ state: "connected", checkedAt: 2 });
   expect(mergeChecked({ state: "error", checkedAt: 1 }, { state: "connected", checkedAt: 2 })).toEqual({ state: "connected", checkedAt: 2 });
 });

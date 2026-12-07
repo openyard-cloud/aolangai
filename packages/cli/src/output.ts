@@ -201,7 +201,8 @@ export function statusText(report: StatusReport, now: number): string[] {
     const fields = [
       oneLine(a.name),
       a.accepting ? "accepting" : "not accepting",
-      quota.length > 0 ? quota.join(" · ") : "no data yet",
+      // Without a plan, the numbers kept from before say nothing about the account.
+      ...(a.cannotRun === "no-plan" ? [] : [quota.length > 0 ? quota.join(" · ") : "no data yet"]),
     ];
     if (a.limit) fields.push(a.limit.until !== null ? limitedUntil(a.limit.until, now) : "limited");
     if (a.cannotRun) fields.push(a.cannotRun === "no-plan" ? "cannot use its Claude plan" : "not logged in");

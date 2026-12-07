@@ -10,10 +10,11 @@ const status = (state: ConnectionState, detail?: string): ConnectionStatus => ({
 
 /**
  * The connection to store after a check. `claude auth status` sees the login but not whether Claude lets Claude Code
- * use the plan, so a check that says connected keeps a no-plan mark (a good quota answer clears it).
+ * use the plan, so a check that says connected, or that failed, keeps a no-plan mark (a good quota answer clears it).
+ * Logged out or no claude at all replaces it: those are true whatever the plan.
  */
 export function mergeChecked(prev: ConnectionStatus | undefined, checked: ConnectionStatus): ConnectionStatus {
-  return prev?.state === "no-plan" && checked.state === "connected" ? prev : checked;
+  return prev?.state === "no-plan" && (checked.state === "connected" || checked.state === "error") ? prev : checked;
 }
 
 /** Checks whether an account can run, without ever sending a prompt to a model. */

@@ -58,8 +58,6 @@ export class DispatchRefused extends Error {
 
 const HOUR_MS = 60 * 60_000;
 const DETAIL_CAP = 120;
-/** Connection states that make an account unable to take a run; selectAccount excludes them too. */
-const UNUSABLE = new Set<string | undefined>(["not-logged-in", "no-plan"]);
 
 /**
  * Guards, fresh quota, an account and a run row claimed in one transaction, the folder's worker
@@ -151,7 +149,8 @@ async function refreshCandidates(deps: DispatchDeps, fetch: UsageFetch, req: Dis
       accounts = named.length === 1 ? named : []; // an unknown or ambiguous name is refused later, in order
     }
     const eligible = accounts.filter(
-      (a) => a.accepting && !UNUSABLE.has(repos.status.get(a.id)?.connection?.state) && folderAllowed(a, cwd),
+      // An account without a plan is still asked: numbers coming back is how a paid plan is noticed.
+      (a) => a.accepting && repos.status.get(a.id)?.connection?.state !== "not-logged-in" && folderAllowed(a, cwd),
     );
     await refreshStale(repos, fetch, eligible, limits.quotaStaleMs, deps.now);
   } catch {
@@ -274,7 +273,7 @@ function recordOutcome(deps: DispatchDeps, runId: number, accountId: string, out
         repos.runs.update(runId, { status: "limited", error: out.message, sessionId, finishedAt: now });
         markLimited(repos, accountId, out.message, now);
         break;
-      case "failed":
+      case "failed": {
         repos.runs.update(runId, { status: "failed", error: out.error, sessionId, finishedAt: now });
         const state = /not logged in/i.test(out.error) ? "not-logged-in" : isNoPlanError(out.error) ? "no-plan" : undefined;
         if (state) {
@@ -283,6 +282,7 @@ function recordOutcome(deps: DispatchDeps, runId: number, accountId: string, out
           repos.status.set({ ...current, connection: { state, detail: cut(out.error, DETAIL_CAP), checkedAt: now } });
         }
         break;
+      }
       case "stopped":
         repos.runs.update(runId, { status: "stopped", sessionId, finishedAt: now });
         break;

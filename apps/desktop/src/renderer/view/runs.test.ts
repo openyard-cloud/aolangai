@@ -94,7 +94,7 @@ test("needsYou: leaves out hidden runs, so hiding a failed run dismisses it", ()
   expect(needsYou(s, NOW).map((a) => (a.kind === "reserve" ? "reserve" : `${a.kind}:${a.run.id}`))).toEqual(["limited:1"]);
 });
 
-test("needsYou: an account with usedPct >= reservePct (the largest number of its windows)", () => {
+test("needsYou: an account with usedPct >= reservePct (the largest number of its windows); not one without a plan, whose numbers are old", () => {
   const s = appState({
     accounts: [account({ id: "a", name: "A", reservePct: 90 }), account({ id: "b", name: "B", reservePct: 90 }), account({ id: "c", name: "C", reservePct: 90 })],
     statuses: [
@@ -103,6 +103,8 @@ test("needsYou: an account with usedPct >= reservePct (the largest number of its
       status({ accountId: "c" }),
     ],
   });
+  s.accounts.push(account({ id: "d", name: "D", reservePct: 90 }));
+  s.statuses.push(status({ accountId: "d", sevenDay: { usedPct: 95 }, connection: { state: "no-plan", checkedAt: NOW } }));
   const out = needsYou(s, NOW);
   expect(out).toHaveLength(1);
   expect(out[0]).toMatchObject({ kind: "reserve", usedPct: 90, account: { id: "a" } });

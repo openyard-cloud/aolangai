@@ -52,7 +52,8 @@ export function needsYou(s: AppState, now: number): Attention[] {
     else if (run.status === "done" && (run.denials?.length ?? 0) > 0) out.push({ kind: "denied", run });
   }
   for (const account of s.accounts) {
-    const used = usedPct(s.statuses.find((x) => x.accountId === account.id));
+    const st = s.statuses.find((x) => x.accountId === account.id);
+    const used = noPlan(st) ? undefined : usedPct(st);
     if (used !== undefined && used >= account.reservePct) out.push({ kind: "reserve", account, usedPct: used });
   }
   return out;
@@ -100,9 +101,12 @@ export function latestStep(events: RunEvent[]): string | undefined {
 }
 
 const reserveText = (used: number, reservePct: number) => `used ${Math.round(used)}%, over the reserve of ${reservePct}%`;
+/** An account Claude refuses to run: its quota numbers are from before and warn about nothing. */
+const noPlan = (s: AccountStatus | undefined) => s?.connection?.state === "no-plan";
+
 /** The lane's own warning when the account is over its reserve; null otherwise. */
 export function reserveWarning(a: Account, status: AccountStatus | undefined): string | null {
-  const used = usedPct(status);
+  const used = noPlan(status) ? undefined : usedPct(status);
   return used !== undefined && used >= a.reservePct ? reserveText(used, a.reservePct) : null;
 }
 

@@ -469,6 +469,16 @@ describe("dispatch: guards", () => {
     expect(asked).toEqual(["a"]);
   });
 
+  it("still asks an account without a plan, and takes it again once its numbers come back", async () => {
+    addAccount("a");
+    repos.status.set({ accountId: "a", connection: { state: "no-plan", checkedAt: 1 } });
+    usage = { a: 10 };
+    const run = await dispatch(deps(), req());
+    expect(asked).toEqual(["a"]);
+    expect(run).toMatchObject({ status: "done", accountId: "a" });
+    expect(repos.status.get("a")?.connection?.state).toBe("connected");
+  });
+
   it("notes missing numbers for a forced account too", async () => {
     addAccount("a");
     const run = await dispatch(deps({ fetch: undefined }), req({ account: "Claude A" }));
