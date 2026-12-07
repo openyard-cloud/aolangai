@@ -1,7 +1,7 @@
 export * from "./types.js";
 export { openDb, type Db } from "./store/db.js";
 export { createRepos, type Repos } from "./store/repos.js";
-export { applyClaudeConfigDir, CLAUDE_NOT_FOUND, childEnv, findExecutable, expandHome } from "./accounts/env.js";
+export { AGY_NOT_FOUND, applyClaudeConfigDir, CLAUDE_NOT_FOUND, childEnv, findExecutable, expandHome } from "./accounts/env.js";
 export {
   selectAccount,
   folderAllowed,

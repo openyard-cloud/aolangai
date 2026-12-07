@@ -9,6 +9,6 @@ const repos = createRepos(openDb(dbFile));
 // A test helper: ps gets a generous timeout so a loaded machine does not leave the run without its start times.
 const ps = { psTimeoutMs: 15_000 };
 await dispatch(
-  { repos, claudePath, env: {}, now: Date.now, pid: process.pid, pidStart: processStart(process.pid, ps) ?? "", ps },
+  { repos, paths: { claude: claudePath }, env: {}, now: Date.now, pid: process.pid, pidStart: processStart(process.pid, ps) ?? "", ps },
   { prompt: "run of the child process", cwd },
 );

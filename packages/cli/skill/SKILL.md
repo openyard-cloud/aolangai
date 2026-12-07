@@ -20,6 +20,7 @@ If the environment variable AOLANGAI_RUN_ID is set, you are the worker: do the t
 - If the first stderr line contains `Also running in this folder`: another worker is running in the same folder and the two may edit the same files. Avoid delegating two runs that touch the same file at once.
 - By default the worker may continue an earlier session in the same folder. For a clean context, add `--new`.
 - Do not pick `--account` yourself; use it only when the user names an account.
+- Gemini: when the user asks you to give work to Gemini, run `~/.local/bin/aolangai status`, find the account marked `(Gemini)` and pass its name with `--account`. Never pick Gemini otherwise. A Gemini run never moves to another account.
 - For a long or multi-line prompt, and whenever the prompt contains quotes, `$` or backticks, use `run -` and pass the prompt on stdin in a quoted heredoc, so the shell does not change it:
 
 ```

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   isNoPlanError,
+  AGY_NOT_FOUND,
   CLAUDE_NOT_FOUND,
   DispatchRefused,
   createUsageFetcher,
@@ -119,9 +120,10 @@ export async function runCommand(o: RunOptions, c: RunContext): Promise<number> 
     io.err(`${PREFIX}The prompt is empty\n`);
     return 2;
   }
-  const claudePath = findExecutable("claude");
-  if (!claudePath) {
-    io.err(`${PREFIX}${CLAUDE_NOT_FOUND}\n`);
+  const claudePath = findExecutable("claude") ?? undefined;
+  const agyPath = findExecutable("agy") ?? undefined;
+  if (!claudePath && !agyPath) {
+    io.err(`${PREFIX}${CLAUDE_NOT_FOUND}\n${PREFIX}${AGY_NOT_FOUND}\n`);
     return 2;
   }
   const pidStart = await ownProcessStart(process.pid);
@@ -138,8 +140,13 @@ export async function runCommand(o: RunOptions, c: RunContext): Promise<number> 
 
   let fetch: UsageFetch | undefined;
   if (c.env.AOLANGAI_NO_QUOTA_REFRESH !== "1") {
-    const ask = c.env.AOLANGAI_TEST_QUOTA_HANG ? hangingAsk(c.env.AOLANGAI_TEST_QUOTA_HANG) : createUsageFetcher({ claudePath, cwd: path.join(path.dirname(c.dbFile), "quota-probe") });
-    fetch = (a, signal) => ask(a, AbortSignal.any([signal, abort.signal]));
+    // The quota ask is claude's; without claude there is nothing to ask (Gemini accounts are not asked yet).
+    const ask = c.env.AOLANGAI_TEST_QUOTA_HANG
+      ? hangingAsk(c.env.AOLANGAI_TEST_QUOTA_HANG)
+      : claudePath
+        ? createUsageFetcher({ claudePath, cwd: path.join(path.dirname(c.dbFile), "quota-probe") })
+        : undefined;
+    if (ask) fetch = (a, signal) => ask(a, AbortSignal.any([signal, abort.signal]));
   }
 
   const caller = callerFor(o, c);
@@ -147,7 +154,7 @@ export async function runCommand(o: RunOptions, c: RunContext): Promise<number> 
     dispatch(
       {
         repos,
-        claudePath,
+        paths: { claude: claudePath, agy: agyPath },
         ...(fetch ? { fetch } : {}),
         env: c.env,
         now: Date.now,

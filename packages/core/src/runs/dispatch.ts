@@ -4,9 +4,11 @@ import { folderAllowed, selectAccount, usedPct, type Candidate, type Exclusion }
 import { canonicalPath } from "../guards/paths.js";
 import { markLimited, refreshStale, type UsageFetch } from "../status/quota-poller.js";
 import type { Repos } from "../store/repos.js";
-import type { Account, AccountStatus, Caller, Limits, Run } from "../types.js";
-import { NEST_ENV, runClaude, type ClaudeOutcome } from "./claude-run.js";
+import { providerOf, type Account, type AccountStatus, type Caller, type Limits, type Run } from "../types.js";
+import { runAgy } from "./agy-run.js";
+import { NEST_ENV, runClaude } from "./claude-run.js";
 import { processStart, sweepDeadRuns, type ControlOptions } from "./control.js";
+import type { WorkerOutcome } from "./supervise.js";
 import { cut } from "./tool-text.js";
 import { planWorker, type WorkerPlan } from "./worker.js";
 
@@ -27,7 +29,8 @@ export interface DispatchRequest {
 }
 export interface DispatchDeps {
   repos: Repos;
-  claudePath: string;
+  /** Where each worker command is; a provider without a path is not installed and its accounts cannot take a run. */
+  paths: { claude?: string; agy?: string };
   /** Asks an account for its quota; without it the stored numbers are used as they are. */
   fetch?: UsageFetch;
   env: NodeJS.ProcessEnv;
@@ -35,7 +38,7 @@ export interface DispatchDeps {
   /** The dispatching process, recorded on the run so others can tell whether it is still alive and stop it. */
   pid: number;
   pidStart: string;
-  /** Called once the run row exists, before claude starts. */
+  /** Called once the run row exists, before the worker starts. */
   onStart?(run: Run, account: Account): void;
   /** How `ps` is asked (sweep, the worker's start time). Default /bin/ps with a 2 s timeout; tests give more time. */
   ps?: ControlOptions;
@@ -85,8 +88,7 @@ export async function dispatch(deps: DispatchDeps, req: DispatchRequest): Promis
 
   try {
     deps.onStart?.(run, account);
-    const outcome = await runClaude({
-      claudePath: deps.claudePath,
+    const base = {
       account,
       cwd,
       prompt: req.preamble ? `${req.preamble}${req.prompt}` : req.prompt,
@@ -94,7 +96,7 @@ export async function dispatch(deps: DispatchDeps, req: DispatchRequest): Promis
       resume: plan.resume,
       readOnly: req.readOnly,
       timeoutMs: limits.runTimeoutMs,
-      onEvent: (e) => {
+      onEvent: (e: { kind: "tool" | "text"; text: string }) => {
         try {
           deps.repos.runEvents.add(run.id, e.kind, e.text, deps.now());
         } catch {
@@ -102,15 +104,18 @@ export async function dispatch(deps: DispatchDeps, req: DispatchRequest): Promis
         }
       },
       signal: deps.signal,
-      onSpawn: (pid) => {
+      onSpawn: (pid: number) => {
         try {
           deps.repos.runs.update(run.id, { workerPid: pid, workerPidStart: processStart(pid, deps.ps) });
         } catch {
-          // without it a sweep cannot kill this claude if we die; the run itself is fine
+          // without it a sweep cannot kill this worker if we die; the run itself is fine
         }
       },
-    });
-    recordOutcome(deps, run.id, account.id, outcome);
+    };
+    const exe = pathFor(deps, account);
+    if (!exe) throw new Error(`The ${providerOf(account) === "antigravity" ? "agy" : "claude"} command was not given to dispatch`);
+    const outcome = providerOf(account) === "antigravity" ? await runAgy({ ...base, agyPath: exe }) : await runClaude({ ...base, claudePath: exe });
+    recordOutcome(deps, run.id, account, outcome);
   } catch (e) {
     recordCrash(deps, run, e);
   }
@@ -120,6 +125,9 @@ export async function dispatch(deps: DispatchDeps, req: DispatchRequest): Promis
     return run;
   }
 }
+
+/** The command that runs this account's worker, when it is installed. */
+const pathFor = (deps: DispatchDeps, account: Account): string | undefined => (providerOf(account) === "antigravity" ? deps.paths.agy : deps.paths.claude);
 
 /** Canonical folder (`~` expanded, symlinks resolved, no trailing slash); refuses a missing folder or a file. */
 function folderOf(input: string): string {
@@ -150,7 +158,7 @@ async function refreshCandidates(deps: DispatchDeps, fetch: UsageFetch, req: Dis
     }
     const eligible = accounts.filter(
       // An account without a plan is still asked: numbers coming back is how a paid plan is noticed.
-      (a) => a.accepting && repos.status.get(a.id)?.connection?.state !== "not-logged-in" && folderAllowed(a, cwd),
+      (a) => providerOf(a) === "claude" && a.accepting && repos.status.get(a.id)?.connection?.state !== "not-logged-in" && folderAllowed(a, cwd),
     );
     await refreshStale(repos, fetch, eligible, limits.quotaStaleMs, deps.now);
   } catch {
@@ -189,6 +197,7 @@ function claim(deps: DispatchDeps, req: DispatchRequest, cwd: string, limits: Li
       status: repos.status.get(account.id),
       running: running.filter((r) => r.accountId === account.id).length,
       warm: plan.resume !== undefined,
+      installed: pathFor(deps, account) !== undefined,
     };
   });
   const sel = selectAccount(cands, cwd, limits, now, forced?.id);
@@ -258,8 +267,9 @@ function quotaNote(s: AccountStatus | undefined, limits: Limits, now: number): s
 }
 
 /** Writes the outcome, and what it says about the account, in one transaction. */
-function recordOutcome(deps: DispatchDeps, runId: number, accountId: string, out: ClaudeOutcome): void {
+function recordOutcome(deps: DispatchDeps, runId: number, account: Account, out: WorkerOutcome): void {
   const { repos } = deps;
+  const accountId = account.id;
   const now = deps.now();
   const sessionId = out.sessionId || undefined; // undefined keeps a resumed session's id
   repos.tx(() => {
@@ -275,7 +285,8 @@ function recordOutcome(deps: DispatchDeps, runId: number, accountId: string, out
         break;
       case "failed": {
         repos.runs.update(runId, { status: "failed", error: out.error, sessionId, finishedAt: now });
-        const state = /not logged in/i.test(out.error) ? "not-logged-in" : isNoPlanError(out.error) ? "no-plan" : undefined;
+        // Claude Code's own texts: they mean nothing for another provider's worker.
+        const state = providerOf(account) !== "claude" ? undefined : /not logged in/i.test(out.error) ? "not-logged-in" : isNoPlanError(out.error) ? "no-plan" : undefined;
         if (state) {
           // Read now, not before the run: the poller or the app may have written this status meanwhile.
           const current = repos.status.get(accountId) ?? { accountId };
