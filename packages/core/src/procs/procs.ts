@@ -1,7 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import { expandHome } from "../accounts/env.js";
-import type { Account } from "../types.js";
+import { providerOf, type Account } from "../types.js";
 
 export interface Proc {
   pid: number;
@@ -37,12 +37,15 @@ export const usesCredentialVar = (isSet: (name: string) => boolean): boolean => 
  * is not set. Set (even empty), Claude Code uses another Keychain entry than the default login, so only accounts with
  * a configDir are candidates then, the longest dir first; the value is compared as is, with one trailing slash
  * allowed. `isEnd` says whether what follows the dir ends the value (in ps text, the next variable may follow).
+ * An antigravity account (Gemini) has no Claude config dir, so it is never a candidate, and an undefined configDir on
+ * it is not the default `~/.claude`.
  */
 export function accountForConfigDir(
   value: string | undefined,
-  accounts: Pick<Account, "id" | "configDir">[],
+  allAccounts: Pick<Account, "id" | "configDir" | "provider">[],
   isEnd: (rest: string) => boolean = (rest) => rest === "",
 ): string | undefined {
+  const accounts = allAccounts.filter((a) => providerOf(a) === "claude");
   if (value === undefined) {
     const dflt = normalizeConfigDir(undefined);
     return accounts.find((a) => normalizeConfigDir(a.configDir) === dflt)?.id;

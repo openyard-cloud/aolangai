@@ -50,7 +50,7 @@ describe("the sample", () => {
     expect([status("Work").fiveHour?.usedPct, status("Work").sevenDay?.usedPct, status("Work").models?.length]).toEqual([36, 32, 1]);
     expect([status("Side project").fiveHour?.usedPct, status("Side project").sevenDay?.usedPct]).toEqual([4, 12]);
     expect(s.accounts.find((a) => a.name === "Side project")!.allowedDirs).toEqual(["~/Projects/side"]);
-    expect(s.app).toEqual({ packaged: true, openAtLogin: false, claudeFound: true });
+    expect(s.app).toEqual({ packaged: true, openAtLogin: false, claudeFound: true, agyFound: true });
   });
 
   test("one running run, two done, one failed, one denied; Needs you shows the failed, the denied and the reserve", () => {

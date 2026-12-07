@@ -109,3 +109,18 @@ export function resumeOsascriptArgs(configDir: string | undefined, claudePath: s
 export function startOsascriptArgs(configDir: string | undefined, claudePath: string, cwd: string): string[] {
   return terminalArgs(`cd ${shellQuote(cwd)} && ${configEnvPrefix(configDir)}${shellQuote(claudePath)}`);
 }
+
+/** osascript arguments that open Terminal running `agy`, which starts its own login when there is none. The app never sees the token. */
+export function agyLoginOsascriptArgs(agyPath: string): string[] {
+  return terminalArgs(shellQuote(agyPath));
+}
+
+/** osascript arguments that open Terminal in `cwd` and start an interactive agy (Gemini account). */
+export function agyStartOsascriptArgs(agyPath: string, cwd: string): string[] {
+  return terminalArgs(`cd ${shellQuote(cwd)} && ${shellQuote(agyPath)}`);
+}
+
+/** osascript arguments that open Terminal in the run's folder and continue its agy conversation. */
+export function agyResumeOsascriptArgs(agyPath: string, cwd: string, conversationId: string): string[] {
+  return terminalArgs(`cd ${shellQuote(cwd)} && ${shellQuote(agyPath)} --conversation ${shellQuote(conversationId)}`);
+}

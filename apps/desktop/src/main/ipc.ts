@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  AGY_NOT_FOUND,
   CLAUDE_NOT_FOUND,
   checkAccount,
   createAgyUsageFetcher,
@@ -12,6 +13,7 @@ import {
   installShim,
   installSkill,
   installStatus,
+  providerOf,
   shimText,
   skillStatus,
   stopAll,
@@ -28,7 +30,7 @@ import {
 import { API_METHODS, AUTO_CONFIG_DIR, DESKTOP_KIND, TERMINAL_KIND, isTtyName, type AppApi, type AppInstallStatus, type AppNotice, type AppState, type OpenSession, type SkillPlace } from "../shared/api.js";
 import { validateLimits } from "../shared/limits.js";
 import { cleanAccount, normalizeConfigDir } from "./accounts.js";
-import { focusTerminalOsascriptArgs, loginOsascriptArgs, resumeOsascriptArgs, startOsascriptArgs } from "./login.js";
+import { agyLoginOsascriptArgs, agyResumeOsascriptArgs, agyStartOsascriptArgs, focusTerminalOsascriptArgs, loginOsascriptArgs, resumeOsascriptArgs, startOsascriptArgs } from "./login.js";
 
 /** The part of a child process the retry needs; a real ChildProcess fits. */
 export interface SpawnedChild {
@@ -149,10 +151,11 @@ export function createApi(deps: ApiDeps): MainApi {
       return undefined;
     }
   };
-  /** Where each account's own copy of the skill goes: accounts with a config dir other than ~/.claude, in account order. */
+  /** Where each account's own copy of the skill goes: Claude accounts with a config dir other than ~/.claude, in account order. Gemini accounts have none. */
   const skillPlaces = (): { account: Account; dir: string; skillDir: string }[] => {
     const home = normalizeConfigDir(undefined);
     return repos.accounts.list().flatMap((account) => {
+      if (providerOf(account) !== "claude") return [];
       const dir = normalizeConfigDir(account.configDir);
       return dir === home ? [] : [{ account, dir, skillDir: path.join(dir, "skills", "aolangai") }];
     });
@@ -220,7 +223,7 @@ export function createApi(deps: ApiDeps): MainApi {
       runs: repos.runs.recent(STATE_RUNS),
       limits: repos.settings.getLimits(),
       install: installNow(),
-      app: { packaged: deps.packaged, openAtLogin: deps.packaged && deps.loginItem.get(), claudeFound: deps.which("claude") !== null },
+      app: { packaged: deps.packaged, openAtLogin: deps.packaged && deps.loginItem.get(), claudeFound: deps.which("claude") !== null, agyFound: deps.which("agy") !== null },
       // A declaration, not a detection: the scan never learns which account Claude desktop uses.
       sessions: desktopAccountId === undefined ? sessions : sessions.map((s) => (s.kind === DESKTOP_KIND ? { ...s, accountId: desktopAccountId } : s)),
       ...(desktopAccountId === undefined ? {} : { desktopAccountId }),
@@ -261,9 +264,15 @@ export function createApi(deps: ApiDeps): MainApi {
     if (!claude) throw new Error(CLAUDE_NOT_FOUND);
     return claude;
   };
+  const agyOrThrow = () => {
+    const agy = deps.which("agy");
+    if (!agy) throw new Error(AGY_NOT_FOUND);
+    return agy;
+  };
   const profilesRoot = path.join(deps.userData, "profiles");
   /** Only the folders the app made for itself are created; any other Claude config dir is never touched. */
   const ensureProfileDir = (account: Account) => {
+    if (providerOf(account) !== "claude") return;
     const dir = normalizeConfigDir(account.configDir);
     if (dir.startsWith(profilesRoot + path.sep)) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   };
@@ -310,13 +319,15 @@ export function createApi(deps: ApiDeps): MainApi {
           const wantsAuto = input.configDir?.trim() === AUTO_CONFIG_DIR;
           if (wantsAuto && existing) throw new Error(`"${AUTO_CONFIG_DIR}" can only be used when creating a new account`);
           const others = repos.accounts.list().filter((a) => a.id !== id);
-          const cleaned = cleanAccount(wantsAuto ? { ...input, configDir: path.join(profilesRoot, id) } : input, others);
+          // An input without a provider (an older caller) keeps the stored one; the store does the same on update.
+          const withProvider = input.provider === undefined && existing?.provider !== undefined ? { ...input, provider: existing.provider } : input;
+          const cleaned = cleanAccount(wantsAuto && providerOf(withProvider) === "claude" ? { ...withProvider, configDir: path.join(profilesRoot, id) } : withProvider, others);
           // A new account never takes work until the owner turns it on.
           const account: Account = { id, ...cleaned, accepting: existing ? Boolean(input.accepting) : false };
           if (existing) {
             repos.accounts.update(account);
             // Another login behind the same account: its old quota, limit and connection no longer apply.
-            if (normalizeConfigDir(existing.configDir) !== normalizeConfigDir(account.configDir)) repos.status.delete(id);
+            if (providerOf(existing) !== providerOf(account) || normalizeConfigDir(existing.configDir) !== normalizeConfigDir(account.configDir)) repos.status.delete(id);
           } else {
             repos.accounts.insert(account);
           }
@@ -362,6 +373,7 @@ export function createApi(deps: ApiDeps): MainApi {
 
     async loginAccount(id) {
       const account = accountOrThrow(id);
+      if (providerOf(account) === "antigravity") return void (await deps.runOsascript(agyLoginOsascriptArgs(agyOrThrow())));
       const claude = claudeOrThrow();
       ensureProfileDir(account);
       autoInstall(); // the config dir may exist only now; never throws, so it cannot stop the login
@@ -370,7 +382,8 @@ export function createApi(deps: ApiDeps): MainApi {
 
     async openAccountTerminal(id) {
       const account = accountOrThrow(id);
-      const claude = claudeOrThrow();
+      const antigravity = providerOf(account) === "antigravity";
+      const exe = antigravity ? agyOrThrow() : claudeOrThrow();
       const lastCwd = repos.runs.recent(STATE_RUNS).find((r) => r.accountId === id)?.cwd;
       const firstAllowed = account.allowedDirs[0] === undefined ? undefined : expandHome(account.allowedDirs[0]);
       const start = [lastCwd, firstAllowed].find((d): d is string => d !== undefined && isDir(d)) ?? os.homedir();
@@ -380,7 +393,7 @@ export function createApi(deps: ApiDeps): MainApi {
       if (!folderAllowed(account, chosen)) throw new Error(`Account ${account.name} may only work in: ${account.allowedDirs.join(", ")}`);
       ensureProfileDir(account);
       autoInstall(); // the config dir may exist only now; never throws, so it cannot stop Terminal from opening
-      await deps.runOsascript(startOsascriptArgs(account.configDir, claude, chosen));
+      await deps.runOsascript(antigravity ? agyStartOsascriptArgs(exe, chosen) : startOsascriptArgs(account.configDir, exe, chosen));
       try {
         repos.settings.addRecentDir(id, chosen); // only after Terminal really opened
       } catch {
@@ -389,7 +402,18 @@ export function createApi(deps: ApiDeps): MainApi {
     },
 
     async openAccountSettings(id) {
-      const dir = normalizeConfigDir(accountOrThrow(id).configDir);
+      const account = accountOrThrow(id);
+      if (providerOf(account) === "antigravity") {
+        // agy's settings (permissions.allow lives here) may not exist yet: make the folder and an empty file so an editor can open it, never touching an existing one.
+        const agyDir = path.join(os.homedir(), ".gemini", "antigravity-cli");
+        const agyFile = path.join(agyDir, "settings.json");
+        fs.mkdirSync(agyDir, { recursive: true });
+        if (!isFile(agyFile)) fs.writeFileSync(agyFile, "{}", { flag: "wx" });
+        const error = await deps.openPath(agyFile);
+        if (error) throw new Error(error);
+        return;
+      }
+      const dir = normalizeConfigDir(account.configDir);
       const file = path.join(dir, "settings.json");
       if (isFile(file)) {
         const error = await deps.openPath(file);
@@ -483,7 +507,11 @@ export function createApi(deps: ApiDeps): MainApi {
       // Two processes on one session (the worker and a Terminal) would both write to it.
       if (run.status === "running" || repos.runs.running().some((r) => r.sessionId === run.sessionId)) throw new Error(SESSION_BUSY);
       const account = accountOrThrow(run.accountId);
-      await deps.runOsascript(resumeOsascriptArgs(account.configDir, claudeOrThrow(), run.cwd, run.sessionId));
+      await deps.runOsascript(
+        providerOf(account) === "antigravity"
+          ? agyResumeOsascriptArgs(agyOrThrow(), run.cwd, run.sessionId)
+          : resumeOsascriptArgs(account.configDir, claudeOrThrow(), run.cwd, run.sessionId),
+      );
     },
 
     hideRun: (id) =>

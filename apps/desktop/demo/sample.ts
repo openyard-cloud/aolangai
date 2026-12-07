@@ -217,7 +217,7 @@ export function sampleState(now: number, scene?: string): AppState {
       runs: [],
       limits: { ...DEFAULT_LIMITS },
       install: { skill: "missing", shim: "missing", accounts: [] },
-      app: { packaged: true, openAtLogin: false, claudeFound: true },
+      app: { packaged: true, openAtLogin: false, claudeFound: true, agyFound: true },
       sessions: [],
     };
   }
@@ -234,7 +234,7 @@ export function sampleState(now: number, scene?: string): AppState {
         { accountId: SIDE_PROJECT, file: "~/.claude-side/skills/aolangai/SKILL.md", skill: "current" },
       ],
     },
-    app: { packaged: true, openAtLogin: false, claudeFound: true },
+    app: { packaged: true, openAtLogin: false, claudeFound: true, agyFound: true },
     sessions: sessions(now),
     desktopAccountId: PERSONAL,
   };

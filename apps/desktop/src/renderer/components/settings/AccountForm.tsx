@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Account } from "@aolangai/core";
-import { accountFromDraft, draftFromAccount, emptyDraft, permissionOptions, type AccountDraft, type DraftKey } from "../../forms/account.js";
+import { MODEL_PLACEHOLDER, PROVIDER_OPTIONS, accountFromDraft, draftFromAccount, emptyDraft, permissionOptions, type AccountDraft, type DraftKey } from "../../forms/account.js";
 import { errorText } from "../../view/format.js";
 import { api } from "../../state/store.js";
 
@@ -11,6 +11,9 @@ export function AccountForm({ existing, onDone }: { existing?: Account; onDone(s
   const [failure, setFailure] = useState<string>();
   const [busy, setBusy] = useState(false);
   const set = <K extends DraftKey>(k: K, v: AccountDraft[K]) => setDraft((d) => ({ ...d, [k]: v }));
+  // Claude's modes and agy's do not overlap, so a new provider starts from the default mode.
+  const setProvider = (provider: AccountDraft["provider"]) => setDraft((d) => ({ ...d, provider, permissionMode: "" }));
+  const gemini = draft.provider === "antigravity";
   const err = (k: DraftKey) => errors[k] && <span className="field-error">{errors[k]}</span>;
 
   const submit = async () => {
@@ -31,7 +34,15 @@ export function AccountForm({ existing, onDone }: { existing?: Account; onDone(s
   return (
     <form className="form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
       <h3>{existing ? `Edit account ${existing.name}` : "Add account"}</h3>
+      <label>Provider
+        <select value={draft.provider} disabled={existing !== undefined} onChange={(e) => setProvider(e.target.value as AccountDraft["provider"])}>
+          {PROVIDER_OPTIONS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+        </select>
+      </label>
       <label>Name<input value={draft.name} onChange={(e) => set("name", e.target.value)} autoFocus />{err("name")}</label>
+      {gemini ? (
+        <p className="hint">Gemini works through agy, which keeps its own login (Log in opens Terminal on agy). Only one Gemini account is supported, and it takes work only when named.</p>
+      ) : (
       <fieldset>
         <legend>Claude Code config dir</legend>
         <label className="inline"><input type="radio" checked={draft.configChoice === "default"} onChange={() => set("configChoice", "default")} />default (~/.claude)</label>
@@ -42,7 +53,10 @@ export function AccountForm({ existing, onDone }: { existing?: Account; onDone(s
         {draft.configChoice === "path" && <input value={draft.configPath} placeholder="~/.claude-b" onChange={(e) => set("configPath", e.target.value)} />}
         {err("configChoice")}{err("configPath")}
       </fieldset>
-      <label>Model (leave empty for the account's default model)<input value={draft.model} onChange={(e) => set("model", e.target.value)} /></label>
+      )}
+      <label>Model (leave empty for the account's default model)
+        <input value={draft.model} placeholder={MODEL_PLACEHOLDER[draft.provider]} onChange={(e) => set("model", e.target.value)} />
+      </label>
       <label>Allowed folders, one per line (leave empty for anywhere)
         <textarea rows={3} value={draft.allowedDirs} placeholder="~/Projects/app" onChange={(e) => set("allowedDirs", e.target.value)} />
       </label>
@@ -51,7 +65,7 @@ export function AccountForm({ existing, onDone }: { existing?: Account; onDone(s
       </label>
       <label>Worker permission mode
         <select value={draft.permissionMode} onChange={(e) => set("permissionMode", e.target.value)}>
-          {permissionOptions(draft.permissionMode).map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+          {permissionOptions(draft.permissionMode, draft.provider).map(([v, label]) => <option key={v} value={v}>{label}</option>)}
         </select>
       </label>
       {existing ? (

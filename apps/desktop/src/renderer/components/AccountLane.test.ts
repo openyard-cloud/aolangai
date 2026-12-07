@@ -206,3 +206,23 @@ test("a run row says which session asked for it, as text; none when the caller i
   expect(tag).not.toContain("<b>x</b>");
   expect(tag).toContain("from &lt;b&gt;x&lt;/b&gt;");
 });
+
+test("a Gemini lane shows Gemini beside the model, and its Open Terminal tooltip names agy", () => {
+  const h = html({ accounts: [account({ name: "G", provider: "antigravity", model: "gemini-4-hydrogen-high" })] });
+  expect(h).toMatch(/<span class="lane-provider">Gemini<\/span>/);
+  expect(h).toContain("gemini-4-hydrogen-high");
+  expect(h).toContain('title="Open Terminal and run agy on this account"');
+  expect(h).not.toContain("run Claude Code on this account");
+});
+
+test("a Claude lane has no provider tag and keeps its Claude Code tooltip", () => {
+  const h = html({ accounts: [account({ model: "fable" })] });
+  expect(h).not.toContain("lane-provider");
+  expect(h).toContain('title="Open Terminal and run Claude Code on this account"');
+});
+
+test("a Gemini lane whose agy is missing says agy not installed", () => {
+  const h = html({ accounts: [account({ provider: "antigravity" })], statuses: [status({ connection: { state: "not-installed", detail: "x", checkedAt: NOW } })] });
+  expect(h).toContain("agy not installed");
+  expect(h).not.toContain("Claude Code not installed");
+});

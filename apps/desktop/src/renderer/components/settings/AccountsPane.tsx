@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { Account, AccountStatus } from "@aolangai/core";
+import { providerOf, type Account, type AccountStatus } from "@aolangai/core";
 import { api, type Feedback } from "../../state/store.js";
 import { connectionLabel } from "../../view/format.js";
 import { AccountForm } from "./AccountForm.js";
@@ -10,7 +10,7 @@ export function AccountsPane({ accounts, statuses, desktopAccountId, feedback }:
   const [editing, setEditing] = useState<Editing>(null);
   const attempt = (p: Promise<unknown>) => void p.catch(feedback.report);
   const check = (a: Account) =>
-    attempt(api.checkAccount(a.id).then((c) => feedback.notify(`${a.name}: ${connectionLabel(c)}`)));
+    attempt(api.checkAccount(a.id).then((c) => feedback.notify(`${a.name}: ${connectionLabel(c, providerOf(a))}`)));
   const remove = (a: Account) => {
     if (window.confirm(`Delete account "${a.name}"? Its past runs stay in the history.`)) attempt(api.deleteAccount(a.id));
   };
@@ -24,8 +24,12 @@ export function AccountsPane({ accounts, statuses, desktopAccountId, feedback }:
           <div key={a.id} className="account-row">
             <div className="account-info">
               <div className="cell-name" title={a.name}>{a.name}</div>
-              <div className="hint cell-clip" title={a.configDir ?? "~/.claude"}>{a.configDir ?? "~/.claude (default)"}</div>
-              <div className="hint">{a.accepting ? "Accepting work" : "Watch only"}{conn ? ` · ${connectionLabel(conn)}` : ""}</div>
+              {providerOf(a) === "antigravity" ? (
+                <div className="hint cell-clip" title="agy keeps its own login and settings in ~/.gemini">Gemini (Antigravity)</div>
+              ) : (
+                <div className="hint cell-clip" title={a.configDir ?? "~/.claude"}>{a.configDir ?? "~/.claude (default)"}</div>
+              )}
+              <div className="hint">{a.accepting ? "Accepting work" : "Watch only"}{conn ? ` · ${connectionLabel(conn, providerOf(a))}` : ""}</div>
             </div>
             <div className="actions">
               <button onClick={() => check(a)}>Check</button>
@@ -41,7 +45,7 @@ export function AccountsPane({ accounts, statuses, desktopAccountId, feedback }:
         <label>Claude desktop uses account
           <select value={desktopAccountId ?? ""} onChange={(e) => attempt(api.setDesktopAccount(e.target.value === "" ? null : e.target.value))}>
             <option value="">(not set)</option>
-            {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            {accounts.filter((a) => providerOf(a) === "claude").map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
         </label>
         <p className="hint">The app cannot tell which account Claude desktop is logged in to. If you switch accounts in Claude desktop, change it here too.</p>

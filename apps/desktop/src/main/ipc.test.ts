@@ -3,10 +3,10 @@ import { spawn as nodeSpawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createRepos, openDb, processStart, LOST_DISPATCHER, DEFAULT_LIMITS, shimText, type Account, type CliRuntime, type Repos, type Run } from "@aolangai/core";
+import { AGY_NOT_FOUND, CLAUDE_NOT_FOUND, createRepos, openDb, processStart, LOST_DISPATCHER, DEFAULT_LIMITS, shimText, type Account, type CliRuntime, type Repos, type Run } from "@aolangai/core";
 import { DESKTOP_KIND, OTHER_KIND, type AppState, type OpenSession } from "../shared/api.js";
 import { createApi, dispatch, type ApiDeps, type SpawnedChild } from "./ipc.js";
-import { focusTerminalOsascriptArgs, startOsascriptArgs } from "./login.js";
+import { agyLoginOsascriptArgs, agyResumeOsascriptArgs, agyStartOsascriptArgs, focusTerminalOsascriptArgs, startOsascriptArgs } from "./login.js";
 
 const dirs: string[] = [];
 const dbs: Repos["db"][] = [];
@@ -31,7 +31,7 @@ interface SpawnCall {
   fail(e: Error): void;
 }
 
-function setup(o: { node?: string | null; claude?: string | null; cliBuilt?: boolean; runtime?: CliRuntime; packaged?: boolean; openAtLogin?: boolean } = {}) {
+function setup(o: { node?: string | null; claude?: string | null; agy?: string | null; cliBuilt?: boolean; runtime?: CliRuntime; packaged?: boolean; openAtLogin?: boolean } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "aolangai-ipc-"));
   dirs.push(root);
   const dbPath = path.join(root, "aolangai.db");
@@ -46,7 +46,7 @@ function setup(o: { node?: string | null; claude?: string | null; cliBuilt?: boo
   const skillFile = path.join(root, "cli", "skill", "SKILL.md");
   fs.mkdirSync(path.dirname(skillFile), { recursive: true });
   fs.writeFileSync(skillFile, "# skill aolangai-managed\n");
-  const found: Record<string, string | null> = { node: o.node === undefined ? "/usr/local/bin/node" : o.node, claude: o.claude === undefined ? "/usr/local/bin/claude" : o.claude };
+  const found: Record<string, string | null> = { node: o.node === undefined ? "/usr/local/bin/node" : o.node, claude: o.claude === undefined ? "/usr/local/bin/claude" : o.claude, agy: o.agy === undefined ? "/usr/local/bin/agy" : o.agy };
 
   const login = { on: o.openAtLogin ?? false, sets: [] as boolean[] };
   const states: AppState[] = [];
@@ -1581,14 +1581,16 @@ test.each([
 
 test("state.app: packaged, openAtLogin e claudeFound theo deps", async () => {
   const s = setup({ packaged: true, openAtLogin: true });
-  expect((await s.api.getState()).app).toEqual({ packaged: true, openAtLogin: true, claudeFound: true });
+  expect((await s.api.getState()).app).toEqual({ packaged: true, openAtLogin: true, claudeFound: true, agyFound: true });
   s.found.claude = null;
   expect((await s.api.getState()).app.claudeFound).toBe(false);
+  s.found.agy = null;
+  expect((await s.api.getState()).app).toMatchObject({ claudeFound: false, agyFound: false });
 });
 
 test("state.app.openAtLogin is false when not packaged even if loginItem says on", async () => {
   const s = setup({ packaged: false, openAtLogin: true });
-  expect((await s.api.getState()).app).toEqual({ packaged: false, openAtLogin: false, claudeFound: true });
+  expect((await s.api.getState()).app).toEqual({ packaged: false, openAtLogin: false, claudeFound: true, agyFound: true });
 });
 
 test("setOpenAtLogin when packaged: calls loginItem.set, then pushes the state", async () => {
@@ -1707,4 +1709,127 @@ test("focusSession: an assigned Claude desktop session still opens the Claude ap
   await s.api.setDesktopAccount("a1");
   await s.api.focusSession(300);
   expect(s.openedApps).toEqual(["/Applications/Claude.app"]);
+});
+
+// ---- Gemini (antigravity) accounts
+
+const AGY = "/usr/local/bin/agy";
+const newGemini = (o: Partial<Omit<Account, "id">> = {}): Omit<Account, "id"> => newAccount({ name: "Gemini", provider: "antigravity", ...o });
+
+test("saveAccount of a Gemini account keeps the provider, drops a config dir, and a re-save (toggle) keeps it", async () => {
+  const s = setup();
+  const saved = await s.api.saveAccount(newGemini({ configDir: "/tmp/ignored", model: "gemini-4-hydrogen-high" }));
+  expect(saved).toMatchObject({ provider: "antigravity", name: "Gemini", accepting: false });
+  expect(saved.configDir).toBeUndefined();
+  const toggled = await s.api.saveAccount({ ...saved, accepting: true });
+  expect(toggled).toMatchObject({ provider: "antigravity", accepting: true });
+  // A save that does not mention the provider does not turn the account into a Claude one.
+  const { provider: _p, ...bare } = toggled;
+  expect((await s.api.saveAccount({ ...bare, accepting: false })).provider).toBe("antigravity");
+  expect(s.repos.accounts.list().map((a) => a.provider)).toEqual(["antigravity"]);
+});
+
+test("saveAccount refuses a second Gemini account but lets the first be edited", async () => {
+  const s = setup();
+  const first = await s.api.saveAccount(newGemini());
+  await expect(s.api.saveAccount(newGemini({ name: "Gemini 2" }))).rejects.toThrow("Only one Gemini account is supported");
+  await expect(s.api.saveAccount({ ...first, name: "G" })).resolves.toMatchObject({ name: "G", provider: "antigravity" });
+});
+
+test("saveAccount: a claude account that is edited keeps provider claude, and a Gemini account does not collide with the default ~/.claude one", async () => {
+  const s = setup();
+  const a = await s.api.saveAccount({ ...newAccount(), provider: "claude" });
+  expect(a.provider).toBe("claude");
+  expect((await s.api.saveAccount({ ...a, accepting: true, model: "sonnet" })).provider).toBe("claude");
+  await expect(s.api.saveAccount(newGemini())).resolves.toMatchObject({ provider: "antigravity" });
+});
+
+test("loginAccount on a Gemini account opens Terminal running agy; claude is not needed", async () => {
+  const s = setup({ claude: null });
+  const g = await s.api.saveAccount(newGemini());
+  await s.api.loginAccount(g.id);
+  expect(s.osascripts).toEqual([agyLoginOsascriptArgs(AGY)]);
+  expect(s.osascripts[0]![1]).toContain(`'${AGY}'`);
+  expect(s.osascripts[0]![1]).not.toContain("CLAUDE_CONFIG_DIR");
+  s.found.agy = null;
+  await expect(s.api.loginAccount(g.id)).rejects.toThrow(AGY_NOT_FOUND);
+});
+
+test("a claude account still needs claude, even when agy is missing too", async () => {
+  const s = setup({ claude: null, agy: AGY });
+  const a = await s.api.saveAccount(newAccount());
+  await expect(s.api.loginAccount(a.id)).rejects.toThrow(CLAUDE_NOT_FOUND);
+});
+
+test("openAccountTerminal on a Gemini account runs cd <dir> && agy, records the folder, creates no profile folder", async () => {
+  const s = setup({ claude: null });
+  const g = await s.api.saveAccount(newGemini());
+  const dir = path.join(s.root, "work");
+  fs.mkdirSync(dir);
+  s.picker.choice = dir;
+  await s.api.openAccountTerminal(g.id);
+  expect(s.osascripts).toEqual([agyStartOsascriptArgs(AGY, dir)]);
+  expect(s.osascripts[0]![1]).toContain(`cd '${dir}' && '${AGY}'`);
+  expect(s.repos.settings.getRecentDirs(g.id)).toEqual([dir]);
+  expect(fs.existsSync(path.join(s.deps.userData, "profiles"))).toBe(false);
+  s.found.agy = null;
+  await expect(s.api.openAccountTerminal(g.id)).rejects.toThrow(AGY_NOT_FOUND);
+});
+
+test("openInTerminal on a Gemini run opens agy --conversation with the run's cwd", async () => {
+  const s = setup({ claude: null });
+  const g = await s.api.saveAccount(newGemini());
+  const r = insertRun(s.repos, { accountId: g.id, sessionId: "conv-7", cwd: "/work/my project" });
+  await s.api.openInTerminal(r.id);
+  expect(s.osascripts).toEqual([agyResumeOsascriptArgs(AGY, "/work/my project", "conv-7")]);
+  expect(s.osascripts[0]![1]).toContain(`cd '/work/my project' && '${AGY}' --conversation 'conv-7'`);
+  s.found.agy = null;
+  await expect(s.api.openInTerminal(r.id)).rejects.toThrow(AGY_NOT_FOUND);
+});
+
+test("openAccountSettings on a Gemini account opens ~/.gemini/antigravity-cli/settings.json, creating the folder and an empty {} file only when missing", async () => {
+  const s = setup();
+  const home = path.join(s.root, "home-dir");
+  fs.mkdirSync(home);
+  const spy = vi.spyOn(os, "homedir").mockReturnValue(home);
+  try {
+    const g = await s.api.saveAccount(newGemini());
+    const file = path.join(home, ".gemini", "antigravity-cli", "settings.json");
+    await s.api.openAccountSettings(g.id);
+    expect(s.opened).toEqual([file]);
+    expect(fs.readFileSync(file, "utf8")).toBe("{}");
+    expect(s.revealed).toEqual([]);
+    // An existing file is never touched.
+    fs.writeFileSync(file, '{"permissions":{"allow":["x"]}}');
+    await s.api.openAccountSettings(g.id);
+    expect(fs.readFileSync(file, "utf8")).toBe('{"permissions":{"allow":["x"]}}');
+    expect(s.opened).toEqual([file, file]);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test("openAccountSettings on a Gemini account throws when the system cannot open the file", async () => {
+  const s = setup();
+  const home = path.join(s.root, "home-dir");
+  fs.mkdirSync(home);
+  const spy = vi.spyOn(os, "homedir").mockReturnValue(home);
+  try {
+    const g = await s.api.saveAccount(newGemini());
+    s.deps.openPath = async () => "No application knows how to open it";
+    await expect(createApi(s.deps).openAccountSettings(g.id)).rejects.toThrow("No application knows how to open it");
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test("install does not list a Gemini account among the per-account skill places and never writes into a config dir for it", async () => {
+  const s = setup({ packaged: true });
+  const dir = path.join(s.root, "cfg-b");
+  fs.mkdirSync(dir);
+  const b = await s.api.saveAccount(newAccount({ name: "B", configDir: dir }));
+  await s.api.saveAccount(newGemini());
+  const st = await s.api.install();
+  expect(st.accounts.map((p) => p.accountId)).toEqual([b.id]);
+  expect((await s.api.getState()).install.accounts.map((p) => p.accountId)).toEqual([b.id]);
 });

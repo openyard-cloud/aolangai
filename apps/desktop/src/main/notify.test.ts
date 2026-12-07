@@ -9,7 +9,7 @@ const run = (o: Partial<Run> = {}): Run => ({
 });
 const status = (usedPct: number): AccountStatus => ({ accountId: "a1", fiveHour: { usedPct } });
 const state = (o: Partial<AppState> = {}): AppState => ({
-  accounts: [account()], statuses: [], runs: [], limits: DEFAULT_LIMITS, install: { skill: "current", shim: "current", accounts: [] }, app: { packaged: false, openAtLogin: false, claudeFound: true }, sessions: [], ...o,
+  accounts: [account()], statuses: [], runs: [], limits: DEFAULT_LIMITS, install: { skill: "current", shim: "current", accounts: [] }, app: { packaged: false, openAtLogin: false, claudeFound: true, agyFound: true }, sessions: [], ...o,
 });
 
 test("run becomes failed: notice with the error, cut at 80 characters", () => {

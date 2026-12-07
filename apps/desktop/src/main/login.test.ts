@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { focusTerminalOsascriptArgs, loginOsascriptArgs, openAppOutcome, osascriptOutcome, resumeOsascriptArgs, startOsascriptArgs, terminalTitlesOsascriptArgs } from "./login.js";
+import { agyLoginOsascriptArgs, agyResumeOsascriptArgs, agyStartOsascriptArgs, focusTerminalOsascriptArgs, loginOsascriptArgs, openAppOutcome, osascriptOutcome, resumeOsascriptArgs, startOsascriptArgs, terminalTitlesOsascriptArgs } from "./login.js";
 
 test("own config dir: sets CLAUDE_CONFIG_DIR, shell-quoted", () => {
   expect(loginOsascriptArgs("/Users/x/Claude B", "/Users/x/.local/bin/claude")).toEqual([
@@ -196,4 +196,21 @@ test("terminalTitlesOsascriptArgs: exactly the script, one -e per line, and it n
   for (const line of args) expect(line).not.toContain("name of");
   // Inside the tell block `tab` is Terminal's tab class, not the tab character.
   for (const line of args) expect(line).not.toContain("& tab &");
+});
+
+test("agy: login runs agy itself, start runs it in the folder, resume continues the conversation; no CLAUDE_CONFIG_DIR anywhere", () => {
+  const script = (args: string[]) => args[1]!;
+  expect(script(agyLoginOsascriptArgs("/Users/x/.local/bin/agy"))).toBe(`tell application "Terminal" to do script "'/Users/x/.local/bin/agy'"`);
+  expect(script(agyStartOsascriptArgs("/Users/x/.local/bin/agy", "/work/my project"))).toBe(`tell application "Terminal" to do script "cd '/work/my project' && '/Users/x/.local/bin/agy'"`);
+  expect(agyResumeOsascriptArgs("/Users/x/.local/bin/agy", "/work/my project", "conv-1")).toEqual([
+    "-e",
+    `tell application "Terminal" to do script "cd '/work/my project' && '/Users/x/.local/bin/agy' --conversation 'conv-1'"`,
+    "-e",
+    'tell application "Terminal" to activate',
+  ]);
+});
+
+test("agy: a control character in the folder or the conversation id is refused", () => {
+  expect(() => agyStartOsascriptArgs("agy", "/a\nb")).toThrow(/control characters/);
+  expect(() => agyResumeOsascriptArgs("agy", "/a", "x\u0003")).toThrow(/control characters/);
 });

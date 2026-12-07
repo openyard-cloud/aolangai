@@ -32,6 +32,6 @@ export const appState = (o: Partial<AppState> = {}): AppState => ({
   limits: { ...DEFAULT_LIMITS },
   install: { skill: "current", shim: "current", accounts: [] },
   sessions: [],
-  app: { packaged: false, openAtLogin: false, claudeFound: true },
+  app: { packaged: false, openAtLogin: false, claudeFound: true, agyFound: true },
   ...o,
 });

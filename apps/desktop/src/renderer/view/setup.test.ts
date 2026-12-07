@@ -9,7 +9,7 @@ test("empty state: claude follows claudeFound, the other four steps are not done
   const empty = appState({ install: { skill: "missing", shim: "missing", accounts: [] } });
   expect(setupSteps(empty).map((x) => x.id)).toEqual(["claude", "account", "login", "accepting", "install"]);
   expect(doneOf(empty)).toEqual({ claude: true, account: false, login: false, accepting: false, install: false });
-  const noClaude = appState({ install: empty.install, app: { packaged: true, openAtLogin: false, claudeFound: false } });
+  const noClaude = appState({ install: empty.install, app: { packaged: true, openAtLogin: false, claudeFound: false, agyFound: false } });
   expect(doneOf(noClaude).claude).toBe(false);
 });
 

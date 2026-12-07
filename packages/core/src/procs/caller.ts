@@ -17,7 +17,7 @@ export const realPs: PsRun = (args) => {
  * app's open-session scan (`accountForConfigDir`). Only whether a credential variable is present is looked at, never
  * its value; with one present the account cannot be told from the config dir.
  */
-export function callerAccount(env: NodeJS.ProcessEnv, accounts: Pick<Account, "id" | "configDir">[]): string | undefined {
+export function callerAccount(env: NodeJS.ProcessEnv, accounts: Pick<Account, "id" | "configDir" | "provider">[]): string | undefined {
   if (usesCredentialVar((name) => env[name] !== undefined)) return undefined;
   return accountForConfigDir(env.CLAUDE_CONFIG_DIR, accounts);
 }

@@ -1,0 +1,42 @@
+import { expect, test } from "vitest";
+import type { Account } from "@aolangai/core";
+import { cleanAccount, type AccountInput } from "./accounts.js";
+
+const claude = (o: Partial<Account> = {}): Account => ({ id: "c1", name: "Personal", accepting: true, allowedDirs: [], reservePct: 90, ...o });
+const gemini = (o: Partial<AccountInput> = {}): AccountInput => ({ name: "Gemini", provider: "antigravity", accepting: false, allowedDirs: [], reservePct: 90, ...o });
+
+test("cleanAccount keeps the provider; a claude account stays claude", () => {
+  expect(cleanAccount({ ...claude(), provider: "claude" }, [])).toMatchObject({ provider: "claude" });
+  expect(cleanAccount(gemini(), [])).toMatchObject({ provider: "antigravity", name: "Gemini" });
+});
+
+test("cleanAccount: an antigravity account is saved without its config dir", () => {
+  const cleaned = cleanAccount(gemini({ configDir: "/tmp/not-for-agy" }), []);
+  expect(cleaned).not.toHaveProperty("configDir");
+});
+
+test("cleanAccount: two Gemini accounts do not clash on the (missing) config dir and one that clashes with ~/.claude is fine", () => {
+  expect(() => cleanAccount(gemini(), [claude()])).not.toThrow();
+  expect(() => cleanAccount({ ...claude(), name: "Other", provider: "claude" }, [{ ...claude({ id: "g1", name: "Gemini" }), provider: "antigravity" }])).not.toThrow();
+});
+
+test("cleanAccount refuses a second antigravity account", () => {
+  const first: Account = { ...claude({ id: "g1", name: "Gemini" }), provider: "antigravity" };
+  expect(() => cleanAccount(gemini({ name: "Gemini 2" }), [first])).toThrow("Only one Gemini account is supported");
+});
+
+test("cleanAccount: antigravity permission mode is empty, accept-edits or auto; plan and Claude's modes are refused", () => {
+  for (const ok of [undefined, "", "accept-edits", "auto"]) {
+    expect(() => cleanAccount(gemini({ permissionMode: ok }), [])).not.toThrow();
+  }
+  for (const bad of ["plan", "acceptEdits", "default"]) {
+    expect(() => cleanAccount(gemini({ permissionMode: bad }), [])).toThrow(/permission mode/i);
+  }
+});
+
+test("cleanAccount: Claude accounts keep today's modes; agy's accept-edits is not one of them", () => {
+  for (const ok of [undefined, "acceptEdits", "auto", "default", "plan", "bypassPermissions", "dontAsk"]) {
+    expect(() => cleanAccount(claude({ permissionMode: ok }), [])).not.toThrow();
+  }
+  expect(() => cleanAccount(claude({ permissionMode: "accept-edits" }), [])).toThrow(/permission mode/i);
+});

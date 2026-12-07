@@ -1,4 +1,4 @@
-import type { Account, Run } from "@aolangai/core";
+import { providerOf, type Account, type Run } from "@aolangai/core";
 import { reserveWarning, type Lane } from "../view/runs.js";
 import { AccountQuota } from "./AccountQuota.js";
 import { summarize } from "../view/sessions.js";
@@ -29,15 +29,17 @@ export function AccountLane({ lane, now, steps, callerLabel, onToggleAccepting, 
   const conn = status?.connection;
   const reserve = reserveWarning(account, status);
   const dirs = account.allowedDirs.join(", ");
+  const gemini = providerOf(account) === "antigravity";
   return (
     <section className={`lane${account.accepting ? "" : " watch-only"}`}>
       <header className="lane-head">
         <div className="lane-name">
           <span className="lane-title" title={account.name}>{account.name}</span>
+          {gemini && <span className="lane-provider">Gemini</span>}
           {account.model && <span className="lane-model">{account.model}</span>}
         </div>
         <AccountQuota status={status} now={now} />
-        <button type="button" className="small" title="Open Terminal and run Claude Code on this account" onClick={() => onOpenTerminal(account.id)}>
+        <button type="button" className="small" title={`Open Terminal and run ${gemini ? "agy" : "Claude Code"} on this account`} onClick={() => onOpenTerminal(account.id)}>
           Open Terminal
         </button>
         <label className="switch">
@@ -58,7 +60,7 @@ export function AccountLane({ lane, now, steps, callerLabel, onToggleAccepting, 
             Cannot use its Claude plan (payment past due or plan ended?)
           </div>
         )}
-        {conn?.state === "not-installed" && <div className="lane-note bad">Claude Code not installed</div>}
+        {conn?.state === "not-installed" && <div className="lane-note bad">{gemini ? "agy not installed" : "Claude Code not installed"}</div>}
         {conn?.state === "error" && <div className="lane-note bad" title={conn.detail}>{conn.detail ?? "Connection error"}</div>}
         {lane.sessions.length > 0 && <div className="lane-note sessions">{`Open now: ${summarize(lane.sessions)}`}</div>}
       </div>

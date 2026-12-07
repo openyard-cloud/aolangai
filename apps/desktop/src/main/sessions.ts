@@ -61,7 +61,7 @@ const NEXT_VAR = /^ [A-Za-z_][A-Za-z0-9_]*=/;
  * a dir that belongs to no account, or a name that occurs twice (the text is the command line followed by the
  * environment, so an argument can carry it too).
  */
-export function accountOf(envText: string, accounts: Pick<Account, "id" | "configDir">[]): string | undefined {
+export function accountOf(envText: string, accounts: Pick<Account, "id" | "configDir" | "provider">[]): string | undefined {
   if (usesCredentialVar((name) => envText.includes(` ${name}=`))) return undefined;
   const at = envText.indexOf(CONFIG_DIR_VAR);
   if (at < 0) return accountForConfigDir(undefined, accounts);
