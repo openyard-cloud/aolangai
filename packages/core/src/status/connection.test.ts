@@ -95,6 +95,14 @@ describe("antigravity accounts", () => {
     expect(Date.now() - started).toBeLessThan(2000);
   });
 
+  test("an ask that rejects when aborted, like the real fetcher, still gives the 15 s text", async () => {
+    const abortingAsk = (_a: Account, signal: AbortSignal) =>
+      new Promise<unknown>((_res, rej) => signal.addEventListener("abort", () => rej(new Error("The quota check was cancelled")), { once: true }));
+    const status = await checkAccount(gemini, { ...deps({ which: () => "/bin/agy" }).deps, agyUsage: abortingAsk, limitMs: 20 });
+    expect(status.state).toBe("error");
+    expect(status.detail).toBe("agy did not answer in 15 s (not logged in? Run agy in Terminal to log in)");
+  });
+
   test("the ask is aborted when the limit passes", async () => {
     let signal: AbortSignal | undefined;
     await checkAccount(gemini, { ...deps({ which: () => "/bin/agy" }).deps, agyUsage: (_a, s) => ((signal = s), new Promise(() => {})), limitMs: 20 });

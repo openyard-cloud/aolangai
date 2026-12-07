@@ -54,7 +54,8 @@ async function checkAgy(account: Account, deps: CheckDeps): Promise<ConnectionSt
     const out = await Promise.race([
       deps.agyUsage(account, ac.signal),
       new Promise<typeof TIMEOUT>((resolve) => {
-        timer = setTimeout(() => (ac.abort(), resolve(TIMEOUT)), limitMs);
+        // Resolve first: aborting makes the real fetcher reject at once, and the race must see the timeout.
+        timer = setTimeout(() => (resolve(TIMEOUT), ac.abort()), limitMs);
       }),
     ]);
     if (out === TIMEOUT) return status("error", `agy did not answer in ${Math.round(AGY_CHECK_LIMIT_MS / 1000)} s (not logged in? Run agy in Terminal to log in)`);

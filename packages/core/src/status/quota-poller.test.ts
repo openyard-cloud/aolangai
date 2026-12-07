@@ -572,3 +572,23 @@ describe("refreshQuota: Gemini accounts", () => {
     expect((await refreshQuota(repos, onlyAgy, repos.accounts.get("c")!, () => NOW)).pollError).toBe("Could not get quota: claude not installed");
   });
 });
+
+describe("QuotaPoller: providers without a CLI", () => {
+  test("accounts of a provider with no fetcher are not asked and get no pollError", async () => {
+    const repos = createRepos(openDb(":memory:"));
+    repos.accounts.insert(account("c"));
+    repos.accounts.insert(account("g", { provider: "antigravity" }));
+    const asked: string[] = [];
+    const fetch = createProviderFetch({ agy: async (a) => (asked.push(a.id), JSON.parse(fs.readFileSync(new URL("./fixtures/agy-usage.json", import.meta.url), "utf8"))) });
+    expect(fetch.has("claude")).toBe(false);
+    expect(fetch.has("antigravity")).toBe(true);
+    const poller = new QuotaPoller(repos, fetch);
+    poller.start(60_000);
+    await vi.advanceTimersByTimeAsync(100);
+    poller.stop();
+    expect(asked).toEqual(["g"]);
+    expect(stored(repos, "c")).toBeUndefined();
+    expect(stored(repos, "g")!.sevenDay).toBeDefined();
+    expect(stored(repos, "g")!.pollError).toBeUndefined();
+  });
+});

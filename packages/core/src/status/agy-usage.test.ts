@@ -68,6 +68,15 @@ describe("createAgyUsageFetcher", () => {
     await expect(createAgyUsageFetcher({ agyPath: fake.agyPath, cwd: work })(account, new AbortController().signal)).rejects.toThrow(/not logged in/);
   });
 
+  it("an agy killed by a signal (not our abort) says so", async () => {
+    script({ sleepMs: 60_000 });
+    const p = createAgyUsageFetcher({ agyPath: fake.agyPath, cwd: work })(account, new AbortController().signal);
+    const caught = p.catch((e: Error) => e);
+    await until(() => fs.existsSync(logFile), 5000);
+    process.kill((JSON.parse(fs.readFileSync(logFile, "utf8")) as { pid: number }).pid, "SIGKILL");
+    expect(((await caught) as Error).message).toBe("agy was stopped by signal SIGKILL");
+  });
+
   it("rejects on output that is not JSON", async () => {
     script({ lines: ["hello"] });
     await expect(createAgyUsageFetcher({ agyPath: fake.agyPath, cwd: work })(account, new AbortController().signal)).rejects.toThrow(/Could not read/);

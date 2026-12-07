@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import { childEnv } from "../accounts/env.js";
-import { providerOf } from "../types.js";
+import { providerOf, type Provider } from "../types.js";
 import type { UsageFetch } from "./usage-fetcher.js";
 
 export const AGY_USAGE_ARGS = ["--output-format", "json", "-p", "/usage"];
@@ -71,10 +71,10 @@ export function createAgyUsageFetcher(o: AgyUsageFetcherOptions): UsageFetch {
         end();
         reject(e);
       });
-      child.on("close", (code) => {
+      child.on("close", (code, sig) => {
         end();
         if (stopped) return;
-        if (code !== 0) return reject(new Error(err.trim() || `agy exited with code ${code}`));
+        if (code !== 0) return reject(new Error(err.trim() || (code === null ? `agy was stopped by signal ${sig ?? "unknown"}` : `agy exited with code ${code}`)));
         try {
           resolve(JSON.parse(out));
         } catch {
@@ -85,11 +85,15 @@ export function createAgyUsageFetcher(o: AgyUsageFetcherOptions): UsageFetch {
     });
 }
 
+/** A quota ask that also says which providers it can ask about (the poller skips the others). */
+export type ProviderFetch = UsageFetch & { has(provider: Provider): boolean };
+
 /** One quota ask for every account: each goes to the CLI of its provider; a CLI that is not installed rejects by name. */
-export function createProviderFetch(f: { claude?: UsageFetch; agy?: UsageFetch }): UsageFetch {
-  return (account, signal) => {
+export function createProviderFetch(f: { claude?: UsageFetch; agy?: UsageFetch }): ProviderFetch {
+  const fetch: UsageFetch = (account, signal) => {
     const antigravity = providerOf(account) === "antigravity";
     const ask = antigravity ? f.agy : f.claude;
     return ask ? ask(account, signal) : Promise.reject(new Error(`${antigravity ? "agy" : "claude"} not installed`));
   };
+  return Object.assign(fetch, { has: (provider: Provider) => (provider === "antigravity" ? f.agy : f.claude) !== undefined });
 }

@@ -1,5 +1,5 @@
 import type { Repos } from "../store/repos.js";
-import { providerOf, type Account, type AccountLimit, type AccountStatus } from "../types.js";
+import { providerOf, type Provider, type Account, type AccountLimit, type AccountStatus } from "../types.js";
 import { parseLimitMessage, quotaFromAgyUsage, quotaFromUsageResponse } from "./quota.js";
 import type { UsageFetch } from "./usage-fetcher.js";
 
@@ -157,6 +157,8 @@ export class QuotaPoller {
     for (const a of this.repos.accounts.list()) {
       if (this.stopped) return;
       if ((this.nextPollAt.get(a.id) ?? 0) > Date.now()) continue;
+      // A provider whose CLI is not installed is not asked: that is no error of the account.
+      if ((this.fetch as { has?: (p: Provider) => boolean }).has?.(providerOf(a)) === false) continue;
       const ac = new AbortController();
       this.inFlight = ac;
       try {
