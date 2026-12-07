@@ -53,6 +53,11 @@ export function AccountLane({ lane, now, steps, callerLabel, onToggleAccepting, 
             Not logged in <button className="small" onClick={() => onLogin(account.id)}>Log in</button>
           </div>
         )}
+        {conn?.state === "no-plan" && (
+          <div className="lane-note bad" title={conn.detail}>
+            Cannot use its Claude plan (payment past due or plan ended?)
+          </div>
+        )}
         {conn?.state === "not-installed" && <div className="lane-note bad">Claude Code not installed</div>}
         {conn?.state === "error" && <div className="lane-note bad" title={conn.detail}>{conn.detail ?? "Connection error"}</div>}
         {lane.sessions.length > 0 && <div className="lane-note sessions">{`Open now: ${summarize(lane.sessions)}`}</div>}

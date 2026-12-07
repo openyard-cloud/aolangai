@@ -40,7 +40,7 @@ The details behind the [README](../README.md). Account names below (`Personal`, 
 
 ![Run detail with sample data: a finished run's result, a denied command, the worker's steps, Retry and Open in Terminal](screenshots/run-detail.png)
 
-- **Lanes.** One lane per account: quota bars (5 hours, week, and per model when there is one), the **Accepting work** / **Watch only** switch, the allowed folders, a warning when the account is over its reserve or not logged in, the open sessions (see [Open sessions](#open-sessions)), the runs in progress with the step the worker is on, and the last 5 finished runs. A run that came from a Claude Code session shows `from <account> · <session>` under its title (the session's name, else its folder, else the app it ran in); a run with no recorded caller shows nothing. The `×` on a finished run hides it from the lane and from **Needs you**, and **Clear finished** hides every finished run of that account; hiding deletes nothing, and the Map still counts hidden runs. Quota updates every minute.
+- **Lanes.** One lane per account: quota bars (5 hours, week, and per model when there is one), the **Accepting work** / **Watch only** switch, the allowed folders, a warning when the account is over its reserve, not logged in, or cannot use its Claude plan (its quota bars are hidden then, since the old numbers no longer say anything), the open sessions (see [Open sessions](#open-sessions)), the runs in progress with the step the worker is on, and the last 5 finished runs. A run that came from a Claude Code session shows `from <account> · <session>` under its title (the session's name, else its folder, else the app it ran in); a run with no recorded caller shows nothing. The `×` on a finished run hides it from the lane and from **Needs you**, and **Clear finished** hides every finished run of that account; hiding deletes nothing, and the Map still counts hidden runs. Quota updates every minute.
 - **Needs you.** Failed runs, runs that hit an account's limit, runs that finished with a permission denied (within the last 24 hours and not retried yet), and accounts over their reserve. Failed and limited runs have **Retry**, which runs the same prompt again and chooses the account again by the usual rules; the result shows in the app, not in the main session, because the original command has exited. A denied run has **View** and **Open settings.json**.
 - **Run detail** (click a run): prompt, result, error, denied permissions, `Asked by` (the account and session that delegated the run, or `unknown`, with **Switch to** while that session is open), session, times, tokens, and the steps the worker took. Buttons: **Stop** while it runs, **Retry** once it is over, and **Open in Terminal**, which runs `claude --resume` with the account's config dir so you can talk to the worker directly. **Open in Terminal** only shows when no run is in progress on that session.
 - **Map** (the `Lanes | Map` switch in the top bar). Who delegated to whom in the last 24 hours. Each account is a box; an arrow goes from the account whose session asked to the account that did the work. The pill on an arrow is the number of runs that went that way, and how many of them are running or failed (`failed` includes runs that hit a limit). An arrow with a run in progress is dashed, and an arrow with a failed run is red. An account that delegated to itself has no arrow: its box carries a `N to itself` pill instead. Runs whose caller's account is not known (a session on an API key or token, an account that was deleted, or Claude desktop while **Claude desktop uses account** is not set in **Settings → Accounts**) start from a dashed **Unknown caller** box, which only shows when there are such runs. Runs without a recorded caller, and runs on a deleted account, are not drawn. Click a box or an arrow for its detail: the sessions that asked on the left, the runs they started grouped `on <account>` on the right, with a line from each session to its runs; **← Map** goes back, and clicking a run opens its run detail. The choice of `Lanes` or `Map` is kept while the window stays open, not saved.
@@ -99,13 +99,13 @@ The prompt is one argument. `-` alone reads it from stdin. A prompt that starts 
   - `Using old quota numbers from 13:40`, `Using old quota numbers, age unknown`: the quota could not be refreshed in time.
   - `No quota numbers for this account`: the chosen account has no numbers yet (for example with `--account`).
 - On stdout, when the run is done: the worker's answer, then, if commands were refused, a paragraph `[aolangai] Permission denied: Bash(npm run migrate)` (several are joined with `; `). The exit code is still 0.
-- On stderr, when the account hits its limit and the task moves on: `[aolangai] run #14 stopped because account Work hit its limit. Moving the task to another account.`, then the start line of the next run.
+- On stderr, when the account hits its limit and the task moves on: `[aolangai] run #14 stopped because account Work hit its limit. Moving the task to another account.`, then the start line of the next run. When Claude refused the account's plan instead: `[aolangai] run #14 failed because account Work cannot use its Claude plan. Moving the task to another account.`
 - On stderr, when the run did not finish normally: `[aolangai] run #14 failed: <error>`, `[aolangai] run #14 stopped because account Work hit its limit. No other account took it over.` (after the reasons each account was left out, when there were any), or `[aolangai] run #14 stopped`.
 - On stderr, when the run is refused before it starts:
   - `[aolangai] A worker cannot delegate further`
   - `[aolangai] 4 runs in progress (maximum 4)`
   - `[aolangai] 30 runs delegated in the last 60 minutes (maximum 30)`
-  - `[aolangai] No account can take this run` (or `Account Work cannot take this run` with `--account`), followed by one line per account left out, such as `- Personal: used 93%, over the reserve of 90%`. The reasons are `not accepting`, `limited until 14:00` (`limited until 18 Nov 14:00` when the limit ends on another day, or `limited` when its end is unknown), `not logged in`, `not allowed in this folder`, and `used N%, over the reserve of M%`.
+  - `[aolangai] No account can take this run` (or `Account Work cannot take this run` with `--account`), followed by one line per account left out, such as `- Personal: used 93%, over the reserve of 90%`. The reasons are `not accepting`, `limited until 14:00` (`limited until 18 Nov 14:00` when the limit ends on another day, or `limited` when its end is unknown), `not logged in`, `cannot use its Claude plan (payment past due or plan ended?)`, `not allowed in this folder`, and `used N%, over the reserve of M%`.
   - `[aolangai] The claude command was not found on the PATH or in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, /usr/bin or /bin`
   - `[aolangai] Could not read this command's own process info (ps)`
 
@@ -121,7 +121,7 @@ Personal  not accepting  week 72%  running 0
 #14 Work app 3 minutes "add login test"
 ```
 
-An account line is: name, `accepting` or `not accepting`, the quota windows that have numbers (`5h`, `week`, then one per model) or `no data yet`, `limited until 14:00` (with the day, `limited until 18 Nov 14:00`, when the limit ends on another day) or `limited` while a limit holds, and `running N`. With no account it prints `No accounts yet`. A run line is: number, account, the last part of its folder, how long it has been running, and its label.
+An account line is: name, `accepting` or `not accepting`, the quota windows that have numbers (`5h`, `week`, then one per model) or `no data yet`, `limited until 14:00` (with the day, `limited until 18 Nov 14:00`, when the limit ends on another day) or `limited` while a limit holds, `not logged in` or `cannot use its Claude plan` when a run found the account unable to work, and `running N`. With no account it prints `No accounts yet`. A run line is: number, account, the last part of its folder, how long it has been running, and its label.
 
 `aolangai status --json` prints:
 
@@ -134,6 +134,7 @@ An account line is: name, `accepting` or `not accepting`, the quota windows that
       "sevenDay": { "usedPct": 3, "resetsAt": 1795400000000 },
       "models": [{ "name": "Fable", "usedPct": 5, "resetsAt": 1795400000000 }],
       "limit": null,
+      "cannotRun": null,
       "running": 1
     }
   ],
@@ -143,7 +144,7 @@ An account line is: name, `accepting` or `not accepting`, the quota windows that
 }
 ```
 
-Times are milliseconds since 1970. `usedPct` is the number used to choose an account (the largest window), `null` when there are no numbers. `limit` is `null` or `{ "message": "…", "until": <time or null> }`. `status` also cleans up runs whose `aolangai` process is gone.
+Times are milliseconds since 1970. `usedPct` is the number used to choose an account (the largest window), `null` when there are no numbers. `limit` is `null` or `{ "message": "…", "until": <time or null> }`. `cannotRun` is `null`, `"not-logged-in"` or `"no-plan"` (logged in, but Claude does not let Claude Code use the account's plan, for example a payment past due). `status` also cleans up runs whose `aolangai` process is gone.
 
 ### stop
 
@@ -190,11 +191,12 @@ The stopped run's own `aolangai run` exits with code 130. **Stop** and **Stop al
 
 The numbers below are the defaults; change them in **Settings → Limits** (see [Guards and tuning](#guards-and-tuning-settings--limits)).
 
-1. Quota that is older than 2 minutes is asked for again, before choosing, for the accounts that could take the run (accepting work, not marked not logged in, allowed in the folder). The asks run one after another; each starts a `claude` process. If an ask fails, the old numbers are used and the run gets a note. An account whose ask failed in the last 5 minutes is not asked again.
+1. Quota that is older than 2 minutes is asked for again, before choosing, for the accounts that could take the run (accepting work, not marked not logged in or without a plan, allowed in the folder). The asks run one after another; each starts a `claude` process. If an ask fails, the old numbers are used and the run gets a note. An account whose ask failed in the last 5 minutes is not asked again.
 2. Accounts are left out, for the first reason that applies:
    - **Watch only** (not accepting work);
    - limited: a limit was hit and its reset time has not come. A limit with no known reset time counts for 60 minutes after it was seen;
    - not logged in;
+   - without a plan: a run got Claude's answer that Claude Code cannot use the account's subscription (for example a payment past due, or the plan ended). The account stays out until a quota ask gets numbers again, which happens on its own once the plan is paid; **Check** in Settings does not clear it, because `claude auth status` cannot see the plan;
    - not allowed in this folder (the folder is compared after resolving `~` and symbolic links; subfolders of an allowed folder count);
    - used at or above its reserve (default 90%).
 3. "Used" for an account is the largest number among the windows that have one: 5 hours, week, and the per-model windows if any.
@@ -202,7 +204,7 @@ The numbers below are the defaults; change them in **Settings → Limits** (see 
 5. The account with the lowest score wins. An account that has a worker session it would continue in this folder (see [The worker](#the-worker)) is preferred when its score is no more than 15 points worse than the best. Ties go to the account with fewer runs in progress, then by name.
 6. Accounts without numbers rank after the accounts with numbers. If no account has numbers, one with a worker session to continue comes first, then fewer runs in progress, then name; the run gets the note `No quota numbers for this account`.
 
-`--account <name>` skips steps 3 to 6 and the reserve, but the account is still refused when it is **Watch only**, limited, not logged in, or not allowed in the folder.
+`--account <name>` skips steps 3 to 6 and the reserve, but the account is still refused when it is **Watch only**, limited, not logged in, without a plan, or not allowed in the folder.
 
 If no account is left, `run` exits with code 2 and prints why each account was left out. aolangai never runs on an account that is **Watch only**.
 
@@ -215,6 +217,7 @@ When the worker's account hits a usage limit mid-run, `run` marks the account as
 - The new run opens a new session: a session belongs to one account and cannot continue under another. Before the task, the worker reads that another worker started it and stopped at a limit, and that it should look at the folder's state first (for example `git status` and `git diff`), keep what is done and correct, and finish the rest. The run's prompt in the app and in `status` stays the one you gave.
 - A task moves at most twice, so at most three accounts work on it. If no account can take it, `run` prints the reason for each account and exits with code 3.
 - `--account <name>` and `--no-failover` turn this off: the run stops at the limit with code 3. The app's **Retry** moves the task the same way as `run`.
+- A run whose account Claude refuses (`Claude Code can't use your Claude subscription`, for example after a payment failed or the plan went back to free) moves the same way: the account is marked as without a plan and the task goes to the next account, told that the other worker could not use its plan. If no account can take it, the run stays failed and `run` exits with code 1.
 
 ## The worker
 

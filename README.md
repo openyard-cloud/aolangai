@@ -10,7 +10,7 @@
 
 - **One window for every account.** Quota bars and the Claude Code sessions open on your Mac, in the app and in the menu bar.
 - **Another account when one runs out.** **Open Terminal** starts Claude Code on the account you pick.
-- **Delegate.** Tell Claude to "delegate this to a subagent", and the `aolangai` command runs the work on the account with the most quota left, so it stops draining the one you are using. If that account hits its limit mid-task, the task moves to the next account by itself.
+- **Delegate.** Tell Claude to "delegate this to a subagent", and the `aolangai` command runs the work on the account with the most quota left, so it stops draining the one you are using. If that account hits its limit mid-task, or Claude stops letting it use its plan (a failed payment, a plan back to free), the task moves to the next account by itself.
 
 aolangai is an independent open-source project. It is not affiliated with or endorsed by Anthropic.
 

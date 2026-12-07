@@ -77,6 +77,7 @@ export function trayQuotaLines(state: AppState, now: number): string[] {
       s?.sevenDay ? `week ${Math.round(s.sevenDay.usedPct)}%` : undefined,
       limited ? (limit.until !== undefined ? limitedUntil(limit.until, now) : "limited") : undefined,
     ].filter((x): x is string => x !== undefined);
+    if (s?.connection?.state === "no-plan") return `${oneLine(a.name)}  cannot use its Claude plan`;
     return `${oneLine(a.name)}  ${parts.length > 0 ? parts.join(" · ") : "no data yet"}`;
   });
 }

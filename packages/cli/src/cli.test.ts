@@ -281,6 +281,38 @@ describe("run", () => {
     expect(repos.runs.recent(10).map((x) => x.accountId)).toEqual(["b", "a"]);
   });
 
+  const NO_PLAN_TEXT = "Claude Code can't use your Claude subscription, usually because a payment is past due · Pay or renew at https://claude.ai/settings/billing";
+  const NO_PLAN = { lines: [init("s1"), { type: "result", subtype: "success", is_error: true, api_error_status: 403, api_error_code: "oauth_not_allowed_for_organization", result: NO_PLAN_TEXT, session_id: "s1" }] };
+  const MOVING_NO_PLAN = (n: number, name: string) => `[aolangai] run #${n} failed because account ${name} cannot use its Claude plan. Moving the task to another account.\n`;
+
+  it("an account that cannot use its plan: the task moves to the next account, and the account is left out from then on", async () => {
+    const dirB = path.join(work, "cfg-b");
+    account("b", { configDir: dirB });
+    script({ byConfigDir: { "": NO_PLAN, [dirB]: { lines: [init("s2"), result("s2", "done on B")] } } });
+    const r = await cli(["run", "add tests"]);
+    expect(r.code).toBe(0);
+    expect(r.stdout).toBe("done on B\n");
+    expect(r.stderr).toBe("[aolangai] run #1 · account Claude A · new session\n" + MOVING_NO_PLAN(1, "Claude A") + "[aolangai] run #2 · account Claude B · new session\n");
+    expect(repos.runs.get(1)).toMatchObject({ status: "failed", accountId: "a" });
+    expect(repos.runs.get(2)).toMatchObject({ status: "done", accountId: "b", retryOf: 1 });
+    expect(repos.status.get("a")?.connection?.state).toBe("no-plan");
+    const log = JSON.parse(fs.readFileSync(logFile, "utf8"));
+    expect(log.stdin).toMatch(/^This task was started by another worker, on another account, which could not use its Claude plan/);
+    const next = await cli(["run", "again"]);
+    expect(next.code).toBe(0);
+    expect(repos.runs.get(3)?.accountId).toBe("b");
+  });
+
+  it("an account that cannot use its plan, with no other account: exit 1, the failure and the reasons are printed", async () => {
+    script(NO_PLAN);
+    const r = await cli(["run", "x"]);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain(MOVING_NO_PLAN(1, "Claude A"));
+    expect(r.stderr).toMatch(/No account can take this run\n- Claude A: cannot use its Claude plan/);
+    expect(r.stderr.endsWith(`[aolangai] run #1 failed: ${NO_PLAN_TEXT}\n`)).toBe(true);
+    expect(repos.runs.recent(10)).toHaveLength(1);
+  });
+
   it("--retry-of fills retryOf; a bad value exits 2", async () => {
     await cli(["run", "x", "--retry-of", "7"]);
     expect(repos.runs.get(1)?.retryOf).toBe(7);

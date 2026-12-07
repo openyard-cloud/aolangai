@@ -4,7 +4,9 @@ import { isStale, limitLine, quotaRows } from "../view/quota.js";
 
 /** Plan quota of one subscription account, on its lane. All text is plain (no HTML). */
 export function AccountQuota({ status, now }: { status: AccountStatus | undefined; now: number }) {
-  const rows = status ? quotaRows(status, now) : [];
+  // Claude refuses the account's plan: the numbers kept from before say nothing about it now.
+  const noPlan = status?.connection?.state === "no-plan";
+  const rows = status && !noPlan ? quotaRows(status, now) : [];
   const limit = status ? limitLine(status) : null;
   const stale = !status || isStale(status, now);
   return (
@@ -19,7 +21,8 @@ export function AccountQuota({ status, now }: { status: AccountStatus | undefine
           <span className="quota-note">{r.note}</span>
         </div>
       ))}
-      {rows.length === 0 && !limit && <div className="quota-meta">No data yet</div>}
+      {noPlan && <div className="quota-meta">No quota numbers</div>}
+      {rows.length === 0 && !limit && !noPlan && <div className="quota-meta">No data yet</div>}
       {limit && (
         <div className="quota-limit" title={limit.title}>
           ⛔ {limit.text}

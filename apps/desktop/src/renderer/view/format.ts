@@ -71,6 +71,7 @@ export function installLabel(s: keyof typeof INSTALL_LABEL): string {
 const CONNECTION_LABEL = {
   connected: "connected",
   "not-logged-in": "not logged in",
+  "no-plan": "cannot use its Claude plan",
   "not-installed": "Claude Code not installed",
   error: "connection error",
 } as const;

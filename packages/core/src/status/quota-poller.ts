@@ -61,7 +61,7 @@ export async function refreshQuota(repos: Repos, fetch: UsageFetch, a: Account, 
   return repos.tx(() => {
     const status = current();
     if (!snap || unreadable) {
-      const pollError = error ?? (snap ? "Could not read the quota numbers" : "The account has no quota numbers (not logged in?)");
+      const pollError = error ?? (snap ? "Could not read the quota numbers" : noNumbers(res));
       return save(repos, { ...status, pollError, pollErrorAt: at });
     }
 
@@ -80,7 +80,8 @@ export async function refreshQuota(repos: Repos, fetch: UsageFetch, a: Account, 
       delete next.limit;
     }
     // A login made outside the app shows up here before anyone re-checks the connection.
-    if (next.connection?.state === "not-logged-in") next.connection = { state: "connected", checkedAt: at };
+    // So does a plan paid again: an account without a plan gets no quota numbers.
+    if (next.connection?.state === "not-logged-in" || next.connection?.state === "no-plan") next.connection = { state: "connected", checkedAt: at };
     return save(repos, next);
   });
 }
@@ -169,6 +170,14 @@ export class QuotaPoller {
       }
     }
   }
+}
+
+/** Why an answer had no numbers: one that offers rate limits but sends none comes from an account without a plan. */
+function noNumbers(res: unknown): string {
+  const r = typeof res === "object" && res !== null ? (res as Record<string, unknown>) : {};
+  return r.rate_limits_available === true && r.rate_limits === null
+    ? "Claude gave no quota numbers for this account (no Claude plan?)"
+    : "The account has no quota numbers (not logged in?)";
 }
 
 function save(repos: Repos, s: AccountStatus): AccountStatus {

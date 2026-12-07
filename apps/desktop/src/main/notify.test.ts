@@ -134,6 +134,11 @@ test("trayQuotaLines: no data yet (no status, or an empty status)", () => {
   expect(trayQuotaLines(quotaState([{ accountId: "a1" }]), NOW)).toEqual(["Personal  no data yet"]);
 });
 
+test("trayQuotaLines: an account that cannot use its plan says so instead of its old numbers", () => {
+  const s = quotaState([{ accountId: "a1", sevenDay: { usedPct: 38 }, connection: { state: "no-plan", checkedAt: NOW } }]);
+  expect(trayQuotaLines(s, NOW)).toEqual(["Personal  cannot use its Claude plan"]);
+});
+
 test("trayQuotaLines: limited with a reopening time, after the windows", () => {
   const limit = { message: "m", until: at(14, 5), at: NOW - 1000 };
   const s = quotaState([{ accountId: "a1", fiveHour: { usedPct: 100 }, sevenDay: { usedPct: 50 }, limit }]);

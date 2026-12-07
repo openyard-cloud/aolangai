@@ -66,8 +66,9 @@ test("dayMonth: the day without padding, then a three-letter English month, what
   expect(dayMonth(new Date(2026, 11, 31, 23, 59).getTime())).toBe("31 Dec");
 });
 
-test("connectionLabel: the four states, with the detail when there is one", () => {
+test("connectionLabel: every state, with the detail when there is one", () => {
   expect(connectionLabel({ state: "connected" })).toBe("connected");
+  expect(connectionLabel({ state: "no-plan" })).toBe("cannot use its Claude plan");
   expect(connectionLabel({ state: "not-logged-in" })).toBe("not logged in");
   expect(connectionLabel({ state: "not-installed" })).toBe("Claude Code not installed");
   expect(connectionLabel({ state: "error", detail: "spawn EACCES" })).toBe("connection error: spawn EACCES");

@@ -8,6 +8,14 @@ export interface CheckDeps {
 
 const status = (state: ConnectionState, detail?: string): ConnectionStatus => ({ state, ...(detail ? { detail } : {}), checkedAt: Date.now() });
 
+/**
+ * The connection to store after a check. `claude auth status` sees the login but not whether Claude lets Claude Code
+ * use the plan, so a check that says connected keeps a no-plan mark (a good quota answer clears it).
+ */
+export function mergeChecked(prev: ConnectionStatus | undefined, checked: ConnectionStatus): ConnectionStatus {
+  return prev?.state === "no-plan" && checked.state === "connected" ? prev : checked;
+}
+
 /** Checks whether an account can run, without ever sending a prompt to a model. */
 export async function checkAccount(account: Account, deps: CheckDeps): Promise<ConnectionStatus> {
   const claude = deps.which("claude");

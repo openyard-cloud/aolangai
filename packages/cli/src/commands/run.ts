@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
+  isNoPlanError,
   CLAUDE_NOT_FOUND,
   DispatchRefused,
   createUsageFetcher,
@@ -38,10 +39,16 @@ export const MAX_FAILOVERS = 2;
  * What the worker on the next account reads before the task. It starts a new session: the files are all it gets
  * from the run that stopped.
  */
-export const FAILOVER_PREAMBLE =
-  "This task was started by another worker, on another account, which hit its usage limit before it finished. " +
+export const failoverPreamble = (why: MoveReason) =>
+  `This task was started by another worker, on another account, which ${why === "limit" ? "hit its usage limit" : "could not use its Claude plan"} before it finished. ` +
   "This folder may already hold part of that work. Look at its current state first (for example `git status` and " +
   "`git diff`), keep what is done and correct, and finish the rest.\n\n---\n\n";
+export const FAILOVER_PREAMBLE = failoverPreamble("limit");
+
+/** Why a run's task moves to another account: its account hit its limit, or Claude refused the account's plan. */
+export type MoveReason = "limit" | "no-plan";
+const moveReason = (r: Run): MoveReason | undefined =>
+  r.status === "limited" ? "limit" : r.status === "failed" && isNoPlanError(r.error ?? "") ? "no-plan" : undefined;
 
 export interface RunContext {
   repos: Repos;
@@ -171,17 +178,22 @@ export async function runCommand(o: RunOptions, c: RunContext): Promise<number> 
     return 2;
   }
 
-  // The account that hit its limit is now marked limited, so the next choice leaves it out. The new run is a retry
-  // of the one that stopped, in a new session, and the app takes the stopped one out of Needs you.
+  // The account that hit its limit is now marked limited (one Claude refused is marked no-plan), so the next choice
+  // leaves it out. The new run is a retry of the one that stopped, in a new session, and the app takes the stopped one
+  // out of Needs you.
   const failover = o.failover && o.account === undefined;
-  for (let moves = 0; failover && run.status === "limited" && moves < MAX_FAILOVERS && !abort.signal.aborted; moves++) {
-    io.err(failoverLine(run.id, accountName(run)) + "\n");
+  for (let moves = 0, why = moveReason(run); failover && why && moves < MAX_FAILOVERS && !abort.signal.aborted; moves++, why = moveReason(run)) {
+    io.err(failoverLine(run.id, accountName(run), why) + "\n");
     try {
-      run = await attempt({ retryOf: run.id, fresh: true, preamble: FAILOVER_PREAMBLE });
+      run = await attempt({ retryOf: run.id, fresh: true, preamble: failoverPreamble(why) });
     } catch (e) {
       refused(e);
-      io.err(limitedLine(run.id, accountName(run)) + "\n");
-      return 3;
+      if (why === "limit") {
+        io.err(limitedLine(run.id, accountName(run)) + "\n");
+        return 3;
+      }
+      io.err(failedLine(run.id, run.error ?? "unknown cause") + "\n");
+      return 1;
     }
   }
 

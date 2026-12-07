@@ -2,7 +2,7 @@ import { test, expect } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import { childEnv } from "../accounts/env.js";
-import { checkAccount } from "./connection.js";
+import { checkAccount, mergeChecked } from "./connection.js";
 import type { ConnectionState, Account } from "../types.js";
 
 type ExecResult = { code: number; stdout: string };
@@ -56,4 +56,12 @@ test("`claude auth status` gets the shared child environment: no login override,
   } finally {
     process.env = saved;
   }
+});
+
+test("a check that only sees a login keeps a no-plan mark; any other answer replaces it", () => {
+  const noPlan = { state: "no-plan" as const, detail: "payment past due", checkedAt: 1 };
+  expect(mergeChecked(noPlan, { state: "connected", detail: "pro", checkedAt: 2 })).toEqual(noPlan);
+  expect(mergeChecked(noPlan, { state: "not-logged-in", checkedAt: 2 })).toEqual({ state: "not-logged-in", checkedAt: 2 });
+  expect(mergeChecked(undefined, { state: "connected", checkedAt: 2 })).toEqual({ state: "connected", checkedAt: 2 });
+  expect(mergeChecked({ state: "error", checkedAt: 1 }, { state: "connected", checkedAt: 2 })).toEqual({ state: "connected", checkedAt: 2 });
 });

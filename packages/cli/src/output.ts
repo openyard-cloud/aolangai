@@ -63,8 +63,10 @@ export function doneStdout(result: string | undefined, denials: string[] | undef
 export const failedLine = (runId: number, error: string) => `${PREFIX}run #${runId} failed: ${oneLine(error)}`;
 export const limitedLine = (runId: number, accountName: string) =>
   `${PREFIX}run #${runId} stopped because account ${oneLine(accountName)} hit its limit. No other account took it over.`;
-export const failoverLine = (runId: number, accountName: string) =>
-  `${PREFIX}run #${runId} stopped because account ${oneLine(accountName)} hit its limit. Moving the task to another account.`;
+export const failoverLine = (runId: number, accountName: string, why: "limit" | "no-plan" = "limit") =>
+  why === "limit"
+    ? `${PREFIX}run #${runId} stopped because account ${oneLine(accountName)} hit its limit. Moving the task to another account.`
+    : `${PREFIX}run #${runId} failed because account ${oneLine(accountName)} cannot use its Claude plan. Moving the task to another account.`;
 export const stoppedLine = (runId: number) => `${PREFIX}run #${runId} stopped`;
 
 export interface AccountDetail {
@@ -86,6 +88,8 @@ function exclusionText(e: Exclusion, detail: AccountDetail, now: number): string
         : `over the reserve of ${detail.reservePct}%`;
     case "not-logged-in":
       return "not logged in";
+    case "no-plan":
+      return "cannot use its Claude plan (payment past due or plan ended?)";
   }
 }
 
@@ -125,6 +129,8 @@ export interface StatusAccount {
   sevenDay: QuotaWindow | null;
   models: (QuotaWindow & { name: string })[];
   limit: { message: string; until: number | null } | null;
+  /** Why the account cannot take a run until someone acts; null when nothing is known against it. */
+  cannotRun: "not-logged-in" | "no-plan" | null;
   running: number;
 }
 export interface StatusRun {
@@ -166,6 +172,7 @@ export function statusReport(accounts: Account[], statuses: AccountStatus[], run
         sevenDay: s?.sevenDay ?? null,
         models: s?.models ?? [],
         limit: activeLimit(s, now),
+        cannotRun: s?.connection?.state === "not-logged-in" || s?.connection?.state === "no-plan" ? s.connection.state : null,
         running: running.filter((r) => r.accountId === a.id).length,
       };
     }),
@@ -197,6 +204,7 @@ export function statusText(report: StatusReport, now: number): string[] {
       quota.length > 0 ? quota.join(" · ") : "no data yet",
     ];
     if (a.limit) fields.push(a.limit.until !== null ? limitedUntil(a.limit.until, now) : "limited");
+    if (a.cannotRun) fields.push(a.cannotRun === "no-plan" ? "cannot use its Claude plan" : "not logged in");
     fields.push(`running ${a.running}`);
     lines.push(fields.join("  "));
   }
