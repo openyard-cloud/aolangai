@@ -1,4 +1,5 @@
-import { providerOf, type Account, type Run } from "@aolangai/core";
+import type { Account, Run } from "@aolangai/core";
+import { providerOf } from "../view/provider.js";
 import { reserveWarning, type Lane } from "../view/runs.js";
 import { AccountQuota } from "./AccountQuota.js";
 import { summarize } from "../view/sessions.js";

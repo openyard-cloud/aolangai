@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { providerOf, type Account, type AccountStatus } from "@aolangai/core";
+import type { Account, AccountStatus } from "@aolangai/core";
+import { providerOf } from "../../view/provider.js";
 import { api, type Feedback } from "../../state/store.js";
 import { connectionLabel } from "../../view/format.js";
 import { AccountForm } from "./AccountForm.js";

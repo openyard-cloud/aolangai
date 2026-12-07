@@ -1,4 +1,5 @@
-import { providerOf, type Account, type Provider } from "@aolangai/core";
+import type { Account, Provider } from "@aolangai/core";
+import { providerOf } from "../view/provider.js";
 import { AUTO_CONFIG_DIR } from "../../shared/api.js";
 
 export type ConfigChoice = "default" | "auto" | "path";
