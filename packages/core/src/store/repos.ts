@@ -142,10 +142,10 @@ export function createRepos(db: Db): Repos {
       insert(a) {
         db.prepare(`INSERT INTO accounts (${acc.columns(acc.keys).join(", ")}) VALUES (${acc.keys.map(() => "?").join(", ")})`).run(...acc.values({ ...a, provider: providerOf(a) }, acc.keys));
       },
-      /** Replaces every field: optional fields missing from `a` are cleared. */
+      /** Replaces every field: optional fields missing from `a` are cleared, except the provider, which stays as stored when `a` has none. */
       update(a) {
-        const ks = acc.keys.filter((k) => k !== "id");
-        const info = db.prepare(`UPDATE accounts SET ${acc.columns(ks).map((c) => `${c} = ?`).join(", ")} WHERE id = ?`).run(...acc.values({ ...a, provider: providerOf(a) }, ks), a.id);
+        const ks = acc.keys.filter((k) => k !== "id" && (k !== "provider" || a.provider !== undefined));
+        const info = db.prepare(`UPDATE accounts SET ${acc.columns(ks).map((c) => `${c} = ?`).join(", ")} WHERE id = ?`).run(...acc.values(a, ks), a.id);
         if (info.changes === 0) throw new Error(`accounts: ${a.id} not found`);
       },
       delete: (id) => void db.prepare("DELETE FROM accounts WHERE id = ?").run(id),

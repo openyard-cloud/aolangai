@@ -39,6 +39,13 @@ test("accounts: the provider is stored, and update keeps it", () => {
   expect(r.accounts.get("a1")).toEqual(account({ provider: "antigravity", accepting: true }));
 });
 
+test("accounts: an update without a provider keeps the stored one", () => {
+  const r = mem();
+  r.accounts.insert(account({ provider: "antigravity" }));
+  r.accounts.update(account({ accepting: true }));
+  expect(r.accounts.get("a1")).toEqual(account({ provider: "antigravity", accepting: true }));
+});
+
 test("status: set overwrites, get/list/delete", () => {
   const r = mem();
   const s: AccountStatus = {

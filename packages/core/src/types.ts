@@ -1,9 +1,9 @@
-/** A Claude subscription account the dispatcher can run work on. */
 /** Which CLI runs an account: Claude Code, or Google's `agy` (shown as "Gemini (Antigravity)"). */
 export type Provider = "claude" | "antigravity";
 /** An account saved before providers existed has none and is a Claude account. */
 export const providerOf = (a: Pick<Account, "provider">): Provider => a.provider ?? "claude";
 
+/** An account (Claude Code or Gemini through agy) the dispatcher can run work on. */
 export interface Account {
   id: string;
   name: string;
