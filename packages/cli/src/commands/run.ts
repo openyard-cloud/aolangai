@@ -112,6 +112,21 @@ function callerFor(o: RunOptions, c: RunContext): Caller | undefined {
   }
 }
 
+/**
+ * The account a run is for. A named account wins. A retry of a Gemini run stays on the Gemini account: Gemini is used only
+ * when named, so the retry counts as named (no failover). A retry of a Claude run is left unnamed and never goes to Gemini.
+ */
+function accountFor(o: RunOptions, c: RunContext): string | undefined {
+  if (o.account !== undefined || o.retryOf === undefined) return o.account;
+  try {
+    const earlier = c.repos.runs.get(o.retryOf);
+    const account = earlier ? c.repos.accounts.get(earlier.accountId) : undefined;
+    return account && providerOf(account) === "antigravity" ? account.name : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 /** Exit code of `aolangai run`. */
@@ -154,6 +169,7 @@ export async function runCommand(o: RunOptions, c: RunContext): Promise<number> 
   }
 
   const caller = callerFor(o, c);
+  const account = accountFor(o, c);
   const attempt = (over: Partial<DispatchRequest>) =>
     dispatch(
       {
@@ -173,7 +189,7 @@ export async function runCommand(o: RunOptions, c: RunContext): Promise<number> 
           }
         },
       },
-      { prompt, cwd: o.cwd ?? process.cwd(), label: o.label || undefined, account: o.account, fresh: o.fresh, readOnly: o.readOnly, retryOf: o.retryOf, caller, ...over },
+      { prompt, cwd: o.cwd ?? process.cwd(), label: o.label || undefined, account, fresh: o.fresh, readOnly: o.readOnly, retryOf: o.retryOf, caller, ...over },
     );
   const refused = (e: unknown) => {
     if (!(e instanceof DispatchRefused)) throw e;
@@ -193,7 +209,7 @@ export async function runCommand(o: RunOptions, c: RunContext): Promise<number> 
   // The account that hit its limit is now marked limited (one Claude refused is marked no-plan), so the next choice
   // leaves it out. The new run is a retry of the one that stopped, in a new session, and the app takes the stopped one
   // out of Needs you.
-  const failover = o.failover && o.account === undefined;
+  const failover = o.failover && account === undefined;
   for (let moves = 0, why = moveReason(run); failover && why && moves < MAX_FAILOVERS && !abort.signal.aborted; moves++, why = moveReason(run)) {
     io.err(failoverLine(run.id, accountName(run), why) + "\n");
     try {

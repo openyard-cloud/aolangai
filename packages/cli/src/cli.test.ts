@@ -336,6 +336,41 @@ describe("run", () => {
     expect(repos.runs.recent(10)).toHaveLength(1);
   });
 
+  describe("--retry-of keeps the task on the provider of the run it retries", () => {
+    const GEMINI_OK = { lines: [{ event: "init", conversation_id: "c1" }, { event: "result", result: { status: "SUCCESS", response: "from gemini", conversation_id: "c1" } }] };
+    it("a retry of a Gemini run, with no --account, runs on the Gemini account and never fails over", async () => {
+      account("g", { name: "Gemini", provider: "antigravity" });
+      env.FAKE_AGY_SCRIPT = JSON.stringify(GEMINI_OK);
+      expect((await cli(["run", "x", "--account", "Gemini"])).code).toBe(0);
+      const r = await cli(["run", "x again", "--retry-of", "1"]);
+      expect(r).toMatchObject({ code: 0, stdout: "from gemini\n" });
+      expect(repos.runs.get(2)).toMatchObject({ status: "done", accountId: "g", retryOf: 1 });
+      // a limit on the Gemini retry stays on Gemini: the account counts as named, so no failover
+      env.FAKE_AGY_SCRIPT = JSON.stringify({ lines: [{ event: "result", result: { status: "ERROR", error: "RESOURCE_EXHAUSTED: quota exceeded", response: "" } }] });
+      const limited = await cli(["run", "x again", "--retry-of", "1"]);
+      expect(limited.stderr).not.toContain("Moving the task");
+      expect(repos.runs.recent(10).map((x) => x.accountId)).not.toContain("a");
+    });
+    it("a retry of a Claude run never goes to a Gemini account", async () => {
+      account("g", { name: "Gemini", provider: "antigravity" });
+      env.FAKE_AGY_SCRIPT = JSON.stringify(GEMINI_OK);
+      expect((await cli(["run", "x"])).code).toBe(0);
+      expect(repos.runs.get(1)?.accountId).toBe("a");
+      const r = await cli(["run", "x again", "--retry-of", "1"]);
+      expect(r.code).toBe(0);
+      expect(repos.runs.get(2)).toMatchObject({ accountId: "a", retryOf: 1 });
+      expect(fs.existsSync(path.join(work, "agy-log.json"))).toBe(false);
+    });
+    it("an explicit --account wins over the retried run's account", async () => {
+      account("g", { name: "Gemini", provider: "antigravity" });
+      env.FAKE_AGY_SCRIPT = JSON.stringify(GEMINI_OK);
+      expect((await cli(["run", "x", "--account", "Gemini"])).code).toBe(0);
+      const r = await cli(["run", "x again", "--retry-of", "1", "--account", "Claude A"]);
+      expect(r.code).toBe(0);
+      expect(repos.runs.get(2)).toMatchObject({ accountId: "a", retryOf: 1 });
+    });
+  });
+
   it("--read-only and --new are passed on", async () => {
     await cli(["run", "x"]);
     const r = await cli(["run", "y", "--new", "--read-only"]);
