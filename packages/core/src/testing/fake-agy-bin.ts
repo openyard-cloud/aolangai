@@ -1,7 +1,7 @@
 // A scripted stand-in for the `agy` executable, run by tests as a child process.
 // FAKE_AGY_SCRIPT (JSON, see Script) says what to print, how long to wait and how to exit.
 // FAKE_AGY_LOG (a file path) receives what the fake was started with: argv, env, stdin, cwd, pid.
-// Like agy, a SIGTERM makes it print a result line {status:"ERROR", error:"interrupted"} and exit 1.
+// Like agy, a SIGTERM makes it print a result line {event:"result", result:{status:"ERROR", error:"interrupted"}} and exit 1.
 // It imports only node: builtins so it runs with `node --experimental-strip-types`, no build step.
 import fs from "node:fs";
 
@@ -10,7 +10,9 @@ interface Script {
   lines?: unknown[];
   /** Wait this long before printing anything (after the log is written), e.g. a run that hangs. */
   sleepMs?: number;
-  /** Wait this long between reading stdin (and `sleepMs`) and printing `lines`. */
+  /** Printed before the delay (e.g. the init line of a run that then hangs). */
+  early?: unknown[];
+  /** Wait this long between reading stdin (and `sleepMs`, `early`) and printing `lines`. */
   delayMs?: number;
   exitCode?: number;
   /** Written to stderr before the first line. */
@@ -39,7 +41,7 @@ async function main(): Promise<void> {
   if (script.ignoreSigterm) process.on("SIGTERM", () => {});
   else {
     process.on("SIGTERM", () => {
-      process.stdout.write(JSON.stringify({ event: "result", status: "ERROR", error: "interrupted" }) + "\n", () => process.exit(1));
+      process.stdout.write(JSON.stringify({ event: "result", result: { status: "ERROR", error: "interrupted", response: "" } }) + "\n", () => process.exit(1));
     });
   }
   const stdin = await readStdin();
@@ -50,6 +52,7 @@ async function main(): Promise<void> {
 
   if (script.sleepMs) await sleep(script.sleepMs);
   if (script.stderr) await write(process.stderr, script.stderr);
+  for (const line of script.early ?? []) await write(process.stdout, (typeof line === "string" ? line : JSON.stringify(line)) + "\n");
   if (script.delayMs) await sleep(script.delayMs);
   for (const line of script.lines ?? []) {
     await write(process.stdout, (typeof line === "string" ? line : JSON.stringify(line)) + "\n");

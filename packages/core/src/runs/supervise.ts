@@ -80,7 +80,10 @@ export interface SuperviseOptions {
   killGraceMs?: number;
   /** How long to wait for stdout to close after the process exits. Default 2000; mainly for tests. */
   closeGraceMs?: number;
-  /** Starts the run's timeout (`onTimeout` after `ms`) and returns how to cancel it. Default: setTimeout. */
+  /**
+   * Starts the run's timeout (`onTimeout` after `ms`) and returns how to cancel it. Default: setTimeout. Tests pass
+   * their own so the time runs out when they choose, not while the process is still starting.
+   */
   startTimeout?(onTimeout: () => void, ms: number): () => void;
 }
 

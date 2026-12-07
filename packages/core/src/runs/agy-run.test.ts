@@ -9,8 +9,9 @@ import { decideOutcome } from "./supervise.js";
 
 const account: Account = { id: "g", name: "Gemini", accepting: true, allowedDirs: [], reservePct: 90, provider: "antigravity" };
 
-const init = (id = "conv-1") => ({ event: "init", conversation_id: id });
-const success = (extra: object = {}) => ({ event: "result", status: "SUCCESS", response: "all done", usage: { input_tokens: 10, output_tokens: 2 }, ...extra });
+const init = (id = "conv-1") => ({ event: "init", conversation_id: id, init: {} });
+const resultLine = (r: object) => ({ event: "result", result: { conversation_id: "conv-1", ...r } });
+const success = (extra: object = {}) => resultLine({ status: "SUCCESS", response: "all done", usage: { input_tokens: 10, output_tokens: 2 }, ...extra });
 
 let fake: FakeClaude;
 let work: string;
@@ -84,7 +85,7 @@ describe("runAgy", () => {
   });
 
   it("reports progress events and the pid", async () => {
-    script({ lines: [init(), { event: "step_update", step_type: "tool", tool_name: "run_command", state: "ACTIVE", tool_info: { parameters: { CommandLine: "ls" } } }, success()] });
+    script({ lines: [init(), { event: "step_update", step_update: { step_type: "tool", tool_name: "run_command", state: "ACTIVE", tool_info: { name: "run_command", parameters: { CommandLine: "ls" } } } }, success()] });
     const events: unknown[] = [];
     const pids: number[] = [];
     await runAgy(req({ onEvent: (e) => events.push(e), onSpawn: (p) => pids.push(p) }));
@@ -93,15 +94,16 @@ describe("runAgy", () => {
   });
 
   it("returns limited for a quota error", async () => {
-    script({ lines: [init(), { event: "result", status: "ERROR", error: "RESOURCE_EXHAUSTED: weekly quota" }], exitCode: 1 });
+    script({ lines: [init(), resultLine({ status: "ERROR", error: "RESOURCE_EXHAUSTED: weekly quota" })], exitCode: 1 });
     expect(await runAgy(req())).toEqual({ kind: "limited", message: "RESOURCE_EXHAUSTED: weekly quota", sessionId: "conv-1" });
   });
 
   it("returns stopped when aborted mid-run (agy prints interrupted and exits 1)", async () => {
-    script({ lines: [init()], delayMs: 30_000 });
+    script({ early: [init("conv-1")], delayMs: 30_000 });
     const ac = new AbortController();
-    const out = await runAgy(req({ signal: ac.signal, onSpawn: () => setTimeout(() => ac.abort(), 300) }));
-    expect(out).toEqual({ kind: "stopped", sessionId: undefined });
+    const out = await runAgy(req({ signal: ac.signal, onSpawn: () => setTimeout(() => ac.abort(), 500) }));
+    // The init line was read before the stop, and the fake's "interrupted" result (nested shape) became `stopped`.
+    expect(out).toEqual({ kind: "stopped", sessionId: "conv-1" });
   });
 
   it("kills a hung agy that ignores SIGTERM after the grace time", async () => {
