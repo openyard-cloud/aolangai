@@ -2,7 +2,7 @@
 
 **Status:** not everything here is confirmed yet (see the README's [Status](../README.md#status)). Not yet confirmed by a person: the Terminal automation of the packaged app (**Log in**, **Open Terminal**, **Open in Terminal**, **Switch to**, session names) and delegating from a Code session of Claude desktop.
 
-The details behind the [README](../README.md). Account names below (`Personal`, `Work`, `Side project`) are examples. A **run** is one piece of delegated work; it runs as a **worker**, a `claude -p` process on the chosen account; the Claude Code session that delegates is the **main session**; each account has a **lane** in the app's window. **Guards** are the three hard caps on runs; a **limit** is an account's usage limit.
+The details behind the [README](../README.md). Account names below (`Personal`, `Work`, `Side project`) are examples. A **run** is one piece of delegated work; it runs as a **worker**, a `claude -p` process on the chosen account (or an `agy` process, for a Gemini account); the Claude Code session that delegates is the **main session**; each account has a **lane** in the app's window. **Guards** are the three hard caps on runs; a **limit** is an account's usage limit.
 
 - [Install and setup](#install-and-setup)
 - [The window](#the-window)
@@ -34,15 +34,16 @@ The details behind the [README](../README.md). Account names below (`Personal`, 
 - **After installing.** The packaged app installs the skill and the command `~/.local/bin/aolangai` each time it opens. A Claude Code session that was already open may need restarting to see the skill. Closing the window leaves the app in the menu bar; **Quit** there stops it.
 - **The setup card.** The top of the main window has a card, `aolangai setup`, with five steps: install Claude Code, add at least one account, log in to every account, turn on **Accepting work** for at least one account, install the skill and the command. Most unfinished steps have an **Open** button that goes to the right place; installing Claude Code and turning on **Accepting work** show a hint instead. The card disappears when every step is done. Once there is an account, **Hide** dismisses it, and the app remembers that.
 - **Config dir choices.** For the account already logged in at `~/.claude`, **default (~/.claude)** leaves `CLAUDE_CONFIG_DIR` unset, because Claude Code finds its login by the folder's name (see [Environment](#environment)). **let the app create its own folder (auto)** creates the folder under `~/Library/Application Support/aolangai/profiles/`. **another path** takes a folder such as `~/.claude-b`. **Log in** opens Terminal and runs `claude auth login` with that config dir, and you log in through Claude's own flow; **Check** then shows `connected`.
+- **A Gemini account.** Gemini runs through Google's Antigravity CLI, `agy` (Gemini CLI no longer serves consumer accounts). Install `agy` and log it in to your Google account first. The app looks for `agy` where it looks for `claude`. In **Settings → Accounts → Add account** choose the provider **Gemini (Antigravity)**: there is no config dir (agy keeps its own login and settings in `~/.gemini`), the model is optional (an id from `agy models`, for example `gemini-4-hydrogen-high`), and the worker mode is **accept-edits (default)** or **auto**. **Log in** opens Terminal running `agy`, which starts its own login when there is none. **Check** asks agy for its quota (`agy --output-format json -p /usage`) and waits at most 15 seconds: numbers mean `connected`; no answer or no numbers shows an error that suggests running `agy` in Terminal to log in. There is **one Gemini account** in this version: the form refuses a second. A Gemini account takes work only when named, see [How an account is chosen](#how-an-account-is-chosen).
 - **Accepting work.** A new account starts as **Watch only**: its quota shows, but no run goes to it. Turn the switch on the lane of each account that should take runs. Your main account can stay **Watch only**.
 
 ## The window
 
 ![Run detail with sample data: a finished run's result, a denied command, the worker's steps, Retry and Open in Terminal](screenshots/run-detail.png)
 
-- **Lanes.** One lane per account: quota bars (5 hours, week, and per model when there is one), the **Accepting work** / **Watch only** switch, the allowed folders, a warning when the account is over its reserve, not logged in, or cannot use its Claude plan (its quota bars are hidden then, since the old numbers no longer say anything), the open sessions (see [Open sessions](#open-sessions)), the runs in progress with the step the worker is on, and the last 5 finished runs. A run that came from a Claude Code session shows `from <account> · <session>` under its title (the session's name, else its folder, else the app it ran in); a run with no recorded caller shows nothing. The `×` on a finished run hides it from the lane and from **Needs you**, and **Clear finished** hides every finished run of that account; hiding deletes nothing, and the Map still counts hidden runs. Quota updates every minute.
+- **Lanes.** One lane per account (a Gemini account's lane carries a `Gemini` tag and shows one `Week` bar, since agy reports weekly windows only): quota bars (5 hours, week, and per model when there is one), the **Accepting work** / **Watch only** switch, the allowed folders, a warning when the account is over its reserve, not logged in, or cannot use its Claude plan (its quota bars are hidden then, since the old numbers no longer say anything), the open sessions (see [Open sessions](#open-sessions)), the runs in progress with the step the worker is on, and the last 5 finished runs. A run that came from a Claude Code session shows `from <account> · <session>` under its title (the session's name, else its folder, else the app it ran in); a run with no recorded caller shows nothing. The `×` on a finished run hides it from the lane and from **Needs you**, and **Clear finished** hides every finished run of that account; hiding deletes nothing, and the Map still counts hidden runs. Quota updates every minute.
 - **Needs you.** Failed runs, runs that hit an account's limit, runs that finished with a permission denied (within the last 24 hours and not retried yet), and accounts over their reserve. Failed and limited runs have **Retry**, which runs the same prompt again and chooses the account again by the usual rules; the result shows in the app, not in the main session, because the original command has exited. A denied run has **View** and **Open settings.json**.
-- **Run detail** (click a run): prompt, result, error, denied permissions, `Asked by` (the account and session that delegated the run, or `unknown`, with **Switch to** while that session is open), session, times, tokens, and the steps the worker took. Buttons: **Stop** while it runs, **Retry** once it is over, and **Open in Terminal**, which runs `claude --resume` with the account's config dir so you can talk to the worker directly. **Open in Terminal** only shows when no run is in progress on that session.
+- **Run detail** (click a run): prompt, result, error, denied permissions, `Asked by` (the account and session that delegated the run, or `unknown`, with **Switch to** while that session is open), session, times, tokens, and the steps the worker took. Buttons: **Stop** while it runs, **Retry** once it is over, and **Open in Terminal**, which runs `claude --resume` with the account's config dir so you can talk to the worker directly (for a Gemini run, `agy --conversation <id>` in the run's folder). **Open in Terminal** only shows when no run is in progress on that session.
 - **Map** (the `Lanes | Map` switch in the top bar). Who delegated to whom in the last 24 hours. Each account is a box; an arrow goes from the account whose session asked to the account that did the work. The pill on an arrow is the number of runs that went that way, and how many of them are running or failed (`failed` includes runs that hit a limit). An arrow with a run in progress is dashed, and an arrow with a failed run is red. An account that delegated to itself has no arrow: its box carries a `N to itself` pill instead. Runs whose caller's account is not known (a session on an API key or token, an account that was deleted, or Claude desktop while **Claude desktop uses account** is not set in **Settings → Accounts**) start from a dashed **Unknown caller** box, which only shows when there are such runs. Runs without a recorded caller, and runs on a deleted account, are not drawn. Click a box or an arrow for its detail: the sessions that asked on the left, the runs they started grouped `on <account>` on the right, with a line from each session to its runs; **← Map** goes back, and clicking a run opens its run detail. The choice of `Lanes` or `Map` is kept while the window stays open, not saved.
 - **Top bar.** The number of runs in progress (`2 running`) and of items that need you, **Stop all**, **Settings**, and the `Lanes | Map` switch. Times in the window are local, with the day and month when not today (`since 18:20 18 Nov`).
 
@@ -84,9 +85,9 @@ PROMPT
 |---|---|
 | `--cwd <folder>` | The folder the worker runs in. Default: the current folder. A folder that does not exist is refused (`No such folder: /x`), and so is a path that is not a folder (`/x is not a folder`). |
 | `--label <label>` | A short name for the run, shown in the app and in `status`. |
-| `--account <name>` | Run on this account. The name is matched ignoring case and surrounding spaces. Skips the quota comparison and the reserve, but not the other exclusions (see [How an account is chosen](#how-an-account-is-chosen)). No match: `No account named "Z"`; several matches: `Several accounts are named "Z", cannot tell which to use`. |
+| `--account <name>` | Run on this account. The name is matched ignoring case and surrounding spaces. A Gemini account takes work only this way. Skips the quota comparison and the reserve, but not the other exclusions (see [How an account is chosen](#how-an-account-is-chosen)). No match: `No account named "Z"`; several matches: `Several accounts are named "Z", cannot tell which to use`. |
 | `--new` | Open a new session instead of continuing the folder's worker session. |
-| `--read-only` | Remove the `Edit`, `Write`, `NotebookEdit` and `Bash` tools from the session, for reading and analysis. |
+| `--read-only` | Remove the `Edit`, `Write`, `NotebookEdit` and `Bash` tools from the session, for reading and analysis. On a Gemini account it runs `agy --mode plan` instead. |
 | `--no-failover` | When the account hits its limit mid-run, stop there (exit code 3) instead of moving the task to another account; when Claude refuses the account's plan, stop there with code 1. See [When an account hits its limit](#when-an-account-hits-its-limit). |
 | `--retry-of <run number>` | Not in the help text. The app's **Retry** passes it; the new run shows `Retry of #N` in the app, and the old run leaves Needs you. |
 
@@ -105,8 +106,8 @@ The prompt is one argument. `-` alone reads it from stdin. A prompt that starts 
   - `[aolangai] A worker cannot delegate further`
   - `[aolangai] 4 runs in progress (maximum 4)`
   - `[aolangai] 30 runs delegated in the last 60 minutes (maximum 30)`
-  - `[aolangai] No account can take this run` (or `Account Work cannot take this run` with `--account`), followed by one line per account left out, such as `- Personal: used 93%, over the reserve of 90%`. The reasons are `not accepting`, `limited until 14:00` (`limited until 18 Nov 14:00` when the limit ends on another day, or `limited` when its end is unknown), `not logged in`, `cannot use its Claude plan (payment past due or plan ended?)`, `not allowed in this folder`, and `used N%, over the reserve of M%`.
-  - `[aolangai] The claude command was not found on the PATH or in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, /usr/bin or /bin`
+  - `[aolangai] No account can take this run` (or `Account Work cannot take this run` with `--account`), followed by one line per account left out, such as `- Personal: used 93%, over the reserve of 90%`. The reasons are `not accepting`, `claude not installed` or `agy not installed` (the account's own command is missing), `limited until 14:00` (`limited until 18 Nov 14:00` when the limit ends on another day, or `limited` when its end is unknown), `not logged in`, `cannot use its Claude plan (payment past due or plan ended?)`, `not allowed in this folder`, `only when named (--account)` (a Gemini account, when the run did not name it), and `used N%, over the reserve of M%`.
+  - `[aolangai] The claude command was not found on the PATH or in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, /usr/bin or /bin`, followed by the same line for `agy`: only when neither command is found. When one is found, the accounts that need the other are left out with `<command> not installed`.
   - `[aolangai] Could not read this command's own process info (ps)`
 
 Errors stored with a run include `Timed out after 30 minutes`, `The delegating process was lost` (the `aolangai` process that started it is gone), and `The worker is not running with this account's login (apiKeySource: …)` (see [The worker](#the-worker)).
@@ -118,10 +119,11 @@ Errors stored with a run include `Timed out after 30 minutes`, `The delegating p
 ```
 Work  accepting  5h 12% · week 3%  running 1
 Personal  not accepting  week 72%  running 0
+Google (Gemini)  accepting  week 23%  running 0
 #14 Work app 3 minutes "add login test"
 ```
 
-An account line is: name, `accepting` or `not accepting`, the quota windows that have numbers (`5h`, `week`, then one per model) or `no data yet`, `limited until 14:00` (with the day, `limited until 18 Nov 14:00`, when the limit ends on another day) or `limited` while a limit holds, `not logged in` or `cannot use its Claude plan` when the account is known to be unable to work (then the quota windows are left out for an account without a plan, since they are from before), and `running N`. With no account it prints `No accounts yet`. A run line is: number, account, the last part of its folder, how long it has been running, and its label.
+An account line is: name (with ` (Gemini)` after it for a Gemini account), `accepting` or `not accepting`, the quota windows that have numbers (`5h`, `week`, then one per model) or `no data yet`, `limited until 14:00` (with the day, `limited until 18 Nov 14:00`, when the limit ends on another day) or `limited` while a limit holds, `not logged in` or `cannot use its Claude plan` when the account is known to be unable to work (then the quota windows are left out for an account without a plan, since they are from before), and `running N`. With no account it prints `No accounts yet`. A run line is: number, account, the last part of its folder, how long it has been running, and its label.
 
 `aolangai status --json` prints:
 
@@ -129,7 +131,7 @@ An account line is: name, `accepting` or `not accepting`, the quota windows that
 {
   "accounts": [
     {
-      "id": "…", "name": "Work", "accepting": true, "usedPct": 12,
+      "id": "…", "name": "Work", "provider": "claude", "accepting": true, "usedPct": 12,
       "fiveHour": { "usedPct": 12, "resetsAt": 1795000000000 },
       "sevenDay": { "usedPct": 3, "resetsAt": 1795400000000 },
       "models": [{ "name": "Fable", "usedPct": 5, "resetsAt": 1795400000000 }],
@@ -144,7 +146,7 @@ An account line is: name, `accepting` or `not accepting`, the quota windows that
 }
 ```
 
-Times are milliseconds since 1970. `usedPct` is the number used to choose an account (the largest window), `null` when there are no numbers. `limit` is `null` or `{ "message": "…", "until": <time or null> }`. `cannotRun` is `null`, `"not-logged-in"` or `"no-plan"` (logged in, but Claude does not let Claude Code use the account's plan, for example a payment past due). `status` also cleans up runs whose `aolangai` process is gone.
+Times are milliseconds since 1970. `provider` is `"claude"` or `"antigravity"` (a Gemini account, which has only `sevenDay`). `usedPct` is the number used to choose an account (the largest window), `null` when there are no numbers. `limit` is `null` or `{ "message": "…", "until": <time or null> }`. `cannotRun` is `null`, `"not-logged-in"` or `"no-plan"` (logged in, but Claude does not let Claude Code use the account's plan, for example a payment past due). `status` also cleans up runs whose `aolangai` process is gone.
 
 ### stop
 
@@ -172,7 +174,7 @@ The stopped run's own `aolangai run` exits with code 130. **Stop** and **Stop al
 |---|---|
 | 0 | Done; the result is on stdout. |
 | 1 | The run failed (including a timeout, and an account whose plan Claude refuses when no other account took the task over); read stderr. An unexpected internal error (`[aolangai] Unexpected error: …`) is also code 1, and then no run was started. |
-| 2 | Refused before running, or bad usage: missing or empty prompt, unknown flag, the `--cwd` folder does not exist or is not a folder, `--account` matches no account or several, no account can take the run, a guard was reached, a nested delegation, `claude` not found, the command's own process info unreadable. For `stop`: no run with that number. |
+| 2 | Refused before running, or bad usage: missing or empty prompt, unknown flag, the `--cwd` folder does not exist or is not a folder, `--account` matches no account or several, no account can take the run, a guard was reached, a nested delegation, neither `claude` nor `agy` found, the command's own process info unreadable. For `stop`: no run with that number. |
 | 3 | The account hit its limit mid-run and no other account took the task over: none could take it, it already moved twice, or `--account` or `--no-failover` was given. |
 | 130 | The run was stopped (`stop`, **Stop** in the app, or a signal sent to the command: SIGINT, SIGTERM or SIGHUP). |
 
@@ -191,22 +193,24 @@ The stopped run's own `aolangai run` exits with code 130. **Stop** and **Stop al
 
 The numbers below are the defaults; change them in **Settings → Limits** (see [Guards and tuning](#guards-and-tuning-settings--limits)).
 
-1. Quota that is older than 2 minutes is asked for again, before choosing, for the accounts that could take the run (accepting work, not marked not logged in, allowed in the folder; an account without a plan is asked too, so a paid plan is noticed). The asks run one after another; each starts a `claude` process. If an ask fails, the old numbers are used and the run gets a note. An account whose ask failed in the last 5 minutes is not asked again.
+1. Quota that is older than 2 minutes is asked for again, before choosing, for the accounts that could take the run (accepting work, not marked not logged in, allowed in the folder; an account without a plan is asked too, so a paid plan is noticed). The asks run one after another; each starts the account's own command: `claude`, or `agy` for a Gemini account (`agy --output-format json -p /usage`, which sends no prompt to a model). If an ask fails, the old numbers are used and the run gets a note. An account whose ask failed in the last 5 minutes is not asked again.
 2. Accounts are left out, for the first reason that applies:
    - **Watch only** (not accepting work);
+   - not installed: the account's own command, `claude` or `agy`, was not found;
    - limited: a limit was hit and its reset time has not come. A limit with no known reset time counts for 60 minutes after it was seen;
    - not logged in;
    - without a plan: a run got Claude's answer that Claude Code cannot use the account's subscription (for example a payment past due, or the plan ended). The account stays out until a quota ask gets numbers again, which happens on its own once the plan is paid (the app asks every minute, the command before choosing; after a failed ask, not again for 5 minutes); **Check** in Settings does not clear it, because `claude auth status` cannot see the plan;
    - not allowed in this folder (the folder is compared after resolving `~` and symbolic links; subfolders of an allowed folder count);
+   - only when named: a Gemini account is never chosen by itself, only with `--account`;
    - used at or above its reserve (default 90%).
 3. "Used" for an account is the largest number among the windows that have one: 5 hours, week, and the per-model windows if any.
 4. For the comparison, each run in progress on an account adds 5 points to its used number, so parallel delegations do not all land on one account.
 5. The account with the lowest score wins. An account that has a worker session it would continue in this folder (see [The worker](#the-worker)) is preferred when its score is no more than 15 points worse than the best. Ties go to the account with fewer runs in progress, then by name.
 6. Accounts without numbers rank after the accounts with numbers. If no account has numbers, one with a worker session to continue comes first, then fewer runs in progress, then name; the run gets the note `No quota numbers for this account`.
 
-`--account <name>` skips steps 3 to 6 and the reserve, but the account is still refused when it is **Watch only**, limited, not logged in, without a plan, or not allowed in the folder.
+`--account <name>` skips steps 3 to 6, the reserve and the "only when named" rule, but the account is still refused when it is **Watch only**, its command is not installed, it is limited, not logged in, without a plan, or not allowed in the folder.
 
-If no account is left, `run` exits with code 2 and prints why each account was left out. aolangai never runs on an account that is **Watch only**.
+If no account is left, `run` exits with code 2 and prints why each account was left out. aolangai never runs on an account that is **Watch only**, and never runs on a Gemini account that was not named.
 
 Open sessions and the Claude desktop assignment play no part in the choice, and do not count toward the runs-at-once guard.
 
@@ -216,6 +220,7 @@ When the worker's account hits a usage limit mid-run, `run` marks the account as
 
 - The new run opens a new session: a session belongs to one account and cannot continue under another. Before the task, the worker reads that another worker started it and stopped at a limit, and that it should look at the folder's state first (for example `git status` and `git diff`), keep what is done and correct, and finish the rest. The run's prompt in the app and in `status` stays the one you gave.
 - A task moves at most twice, so at most three accounts work on it. If no account can take it, `run` prints the reason for each account and exits with code 3.
+- A Gemini account is never a target of this, since it takes work only when named, and a run on it never moves: it already named its account, so it stops at the limit with code 3 (see [Gemini](#gemini-through-agy)).
 - `--account <name>` and `--no-failover` turn this off: the run stops at the limit with code 3. The app's **Retry** moves the task the same way as `run`.
 - A run whose account Claude refuses (`Claude Code can't use your Claude subscription`, for example after a payment failed or the plan went back to free) moves the same way: the account is marked as without a plan and the task goes to the next account, told that the other worker could not use its plan. If no account can take it, or `--account` or `--no-failover` was given, the run stays failed and `run` exits with code 1.
 
@@ -257,6 +262,17 @@ As a result, if you configure Claude Code on purpose with `CLAUDE_CODE_*` variab
 
 A run that takes longer than its maximum time (default 30 minutes) is stopped and fails with `Timed out after 30 minutes` (exit code 1). Stopping a run, by `stop`, a button in the app, a timeout, or a signal to the command, sends SIGTERM to the worker's process group and SIGKILL 5 seconds later.
 
+### Gemini through agy
+
+A Gemini account's worker is `agy` in the folder you gave. agy keeps its own login in `~/.gemini`, so there is no config dir and the environment is cleaned as for Claude (without `CLAUDE_CONFIG_DIR`). aolangai starts it as `agy --input-format stream-json --output-format stream-json -p "" --mode <mode>`, with `--model <model>` when the account has a model set and `--conversation <id>` when it continues a session. The prompt goes to stdin as one stream-json line, not to the command line.
+
+- **Modes.** `accept-edits` is the default: files may be edited, and a shell command only when `permissions.allow` in agy's own `~/.gemini/antigravity-cli/settings.json` allows it. The account's worker mode can also be `auto`. `--read-only` runs `agy --mode plan`.
+- **Denied commands.** A command that is not allowed is refused and **ends the Gemini run early** (once it took about 140 seconds), so the answer may be partial. The denial is recorded as for Claude: in the paragraph at the end of stdout, in Needs you, and in a notification. **Open settings.json** on a Gemini account opens `~/.gemini/antigravity-cli/settings.json` (it creates the folder and an empty file when they are missing, and never touches an existing one); add a rule to `permissions.allow` in agy's format.
+- **Sessions.** agy's `conversation_id` is the run's session, so the next run in the same folder continues it with `--conversation` under the same rules as [Session reuse](#session-reuse). **Open in Terminal** runs `agy --conversation <id>`.
+- **Stopping and timeouts.** As for Claude: SIGTERM to the process group, SIGKILL 5 seconds later (agy starts your MCP servers as children, so the whole group is stopped). A stopped run shows as stopped.
+- **Quota.** agy reports weekly windows only. One group with one window is the lane's `Week` bar; several groups show one bar per group, named after it. The used percentage is the share of the window already spent. A window with nothing left marks the account limited until its reset time. Quota is asked every minute by the app and before a run, with a 15 second limit; the app's poller only asks for the providers whose command it found.
+- **Limit text.** A run that ends with an error that reads like a quota (`quota`, `rate limit`, `RESOURCE_EXHAUSTED`, `429`, `exhausted`, `limit`) is recorded as hit the limit (exit code 3); anything else is failed. This text has not been observed, see [Known limitations](#known-limitations).
+
 ## Guards and tuning (Settings → Limits)
 
 The three guards:
@@ -296,7 +312,7 @@ Without the app, `node packages/cli/dist/index.js install` installs the skill in
 
 The packaged app also does this by itself each time it opens, whenever you save an account, press **Log in** or **Open Terminal**, and after each **Check**. An account on **another path** (for example `~/.claude-b`) gets its config dir from `claude auth login`, so pressing **Check** after logging in installs the skill there. For an account created with **let the app create its own folder (auto)**, the app creates the config dir when you press **Log in** or **Open Terminal**, and the packaged app installs the skill into it right then. When running from source, press **Install skill and command** after the folder exists.
 
-Because the skill is in each account's config dir, a session opened on an account with its own config dir can delegate too; `install --skill-dir` is not needed for that.
+Because the skill is in each account's config dir, a session opened on an account with its own config dir can delegate too; `install --skill-dir` is not needed for that. A Gemini account has no config dir and gets no skill: Gemini is a worker only, it does not delegate. The skill itself tells Claude to use the Gemini account only when you ask for Gemini, passing the name `status` shows with ` (Gemini)`.
 
 A file that aolangai did not create (it lacks the marker `aolangai-managed`) is never overwritten, in any of these places. The **App & command** tab shows each file as `not installed`, `installed, up to date`, `installed, out of date`, `This file was not created by aolangai, the app does not overwrite it`, or `no config dir yet`.
 
@@ -304,7 +320,7 @@ The command is a small shell script that runs the code of aolangai's CLI package
 
 ## Open Terminal
 
-**Open Terminal** on a lane opens a Terminal window in a folder you pick and runs `claude` on that lane's account. It is meant for when the account you are working in, for example the one Claude desktop uses, runs out of quota and you want to carry on yourself on another account.
+**Open Terminal** on a lane opens a Terminal window in a folder you pick and runs `claude` on that lane's account (`agy` on a Gemini account). It is meant for when the account you are working in, for example the one Claude desktop uses, runs out of quota and you want to carry on yourself on another account.
 
 - If the account has opened Terminal in folders before, a menu comes first with up to 5 recent folders, newest first, and **Choose another folder…** to open the usual folder dialog. A folder that was deleted, or is no longer inside the account's allowed folders, is not listed.
 - The app remembers a folder only after Terminal has opened in it, and forgets the list when you delete the account.
@@ -315,6 +331,7 @@ The command is a small shell script that runs the code of aolangai's CLI package
 ## Open sessions
 
 - **What is scanned.** Every 10 seconds the app lists the processes on the Mac with `ps` (process id, parent, user, terminal, start time, executable path), which it needs to find the app that hosts each session, and keeps only the Claude Code processes of the macOS user running the app. Claude Code installed with npm can run under the name `node`, so for the user's own `node` processes the app also reads the command line with `ps`; it looks only at the program and its first argument, to tell whether the process is Claude Code, and uses, stores and logs nothing else of it. It reads their working folders with `lsof`. Workers started by `aolangai run` are left out, because they are already in the run history.
+- **Gemini.** Open `agy` sessions are not detected: Gemini lanes have no `Open now` rows, and Gemini sessions never count as callers in the Map.
 - **Which lane.** A session goes to a lane by the `CLAUDE_CONFIG_DIR` of its process: not set means the account at `~/.claude`; a value equal to an account's config dir means that account.
 - **Kind.** The kind comes from the app that opened the session: Terminal, iTerm, VS Code, Cursor, and so on. tmux or ssh show as `other`.
 - **Rows.** A lane with open sessions shows `Open now: 2 Terminal · 1 VS Code`, then one row per session: kind, name, folder, start time (`since 09:12`) and **Switch to**.
@@ -329,7 +346,7 @@ What the app reads to do this is listed under [Privacy](#privacy).
 
 ## Settings
 
-![Settings, Accounts tab, with sample data: three accounts and the Claude desktop account box](screenshots/settings.png)
+![Settings, Accounts tab, with sample data: four accounts, one of them Gemini (Antigravity), and the Claude desktop account box](screenshots/settings.png)
 
 - **Accounts**: **Add account**, and for each account **Check**, **Log in**, **Open settings.json**, **Edit** and **Delete**; below them, **Claude desktop uses account** (see [Open sessions](#open-sessions)).
 - **Limits**: the eight numbers of [Guards and tuning](#guards-and-tuning-settings--limits).
@@ -348,13 +365,14 @@ The app is not needed to delegate: the command reads and writes the data store i
 ## Privacy
 
 - The only `claude` aolangai runs is the official one that you installed. Logging in goes through Claude's own flow (`claude auth login`). aolangai does not read, store or forward login tokens.
+- For a Gemini account the app and the command start the `agy` you installed: for the runs you name it for, and with `agy --output-format json -p /usage` to read the weekly quota and to **Check** the account. That ask sends no prompt to a model. agy keeps its own Google login in `~/.gemini`; aolangai does not read or store it, and **Log in** only opens Terminal running `agy`. The one file of agy's that the app touches is `~/.gemini/antigravity-cli/settings.json`, to open it for you to edit (it creates an empty one when it is missing). Nothing new leaves the Mac through aolangai: the only network use is `agy` itself, under your own login.
 - To find open sessions and the app that hosts each one, the app lists the processes on the Mac with `ps` (process id, parent, user, terminal, start time, executable path) and keeps only the Claude Code processes of the current macOS user. Claude Code installed with npm can run under the name `node`, so for the user's own `node` processes the app also reads the command line with `ps`; it looks only at the program and its first argument, to tell whether the process is Claude Code, and uses, stores and logs nothing else of it.
 - To place open sessions in the right lane, the app reads the environment of those Claude Code processes (except Claude desktop's sessions) with `ps` and uses exactly one value: `CLAUDE_CONFIG_DIR`, a folder path. For `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` it only looks at whether the name is present. No other value is used, stored or logged. It also reads each session's working folder with `lsof`, to show the folder in the session's row.
 - To find which Claude Code session delegated a run, and the app that hosts that session, the `aolangai` command asks `ps` about its own process and then about each of its parents in turn (process id, parent, user, terminal, start time, executable path); it does not list the other processes on the Mac. For a `node` ancestor it also reads the command line, and looks only at the program and its first argument, to tell whether the process is Claude Code; it uses, stores and logs nothing else of it.
 - The command reads one value of its own environment, `CLAUDE_CONFIG_DIR`, to tell which account the calling session runs on. For `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` it only looks at whether the name is present, as the app does for open sessions. No other value is used, stored or logged, and the environment of no other process is read.
 - The command stores the caller's process id, start time, account and host app kind (for example Terminal or Claude desktop) on the run in the local data store. Nothing else of the caller's processes, no command line and no environment value, is stored. Nothing leaves the Mac.
 - In an account's config dir the app reads and writes only two things: `settings.json` (only to open it for you to edit) and the single file `skills/aolangai/SKILL.md` (aolangai's skill, written when it is missing or was created by aolangai; an existing file that aolangai did not create is never overwritten). It reads nothing else there, does not touch the Keychain, and does not read tokens.
-- The app and the command send nothing anywhere themselves: no analytics, no crash reports, no update checks. The only network use is the `claude` you installed, under your own login: asking for quota, checking that an account is logged in (`claude auth status`), doing the work you delegate, and the sessions you open in Terminal. A link in a run's result opens in your browser only when you click it.
+- The app and the command send nothing anywhere themselves: no analytics, no crash reports, no update checks. The only network use is the `claude` (and, for a Gemini account, the `agy`) you installed, under your own login: asking for quota, checking that an account is logged in (`claude auth status`, or `agy /usage`), doing the work you delegate, and the sessions you open in Terminal. A link in a run's result opens in your browser only when you click it.
 - To get session names, the app reads only two things of each Terminal tab: its terminal device (tty) and its tab title. It does not read window names, because a window name can contain environment variables of the process running in the tab.
 
 ## Uninstall
@@ -381,12 +399,22 @@ Delegated runs:
 - Background processes that a worker starts itself stay alive after the run finishes normally. Only a stopped or timed-out run has its whole process group stopped.
 - `--read-only` removes the file-editing and shell tools but keeps others, such as web search and subagents.
 - Each account has its own `CLAUDE.md`, skills and permission rules. aolangai copies nothing from one account to another; you set each one up.
-- Only Claude subscription accounts. No API keys, Cursor or Codex yet.
+- Claude subscription accounts, plus one Gemini account through `agy`. No API keys, Cursor or Codex yet.
 - The command works from Claude Code in a terminal, and is meant to work from a Code session of Claude desktop that runs on the Mac (the Local environment; not verified yet, see the README's [Status](../README.md#status)). A Claude desktop session that runs in the cloud has its Bash on a Linux virtual machine and cannot see `aolangai`, the config dirs or your Keychain (quick check: `uname -sm` must print `Darwin`). The Chat tab has no Bash.
 
 Quota:
 
 - The quota numbers come from an experimental call of the Claude Agent SDK, pointed at the `claude` you installed. That call may change or disappear in a later SDK version.
+- Gemini's quota comes from `agy --output-format json -p /usage`, which shows weekly windows only. If agy is not logged in it can wait about 60 seconds for a login; aolangai gives up after 15.
+
+Gemini (through `agy`):
+
+- One Gemini account in this version. Another login would need another `HOME`, which would also change git, ssh and npm for the worker.
+- Gemini takes work only when named (`--account <name>`), and a task never moves to or from it.
+- What a run out of Gemini quota looks like was not observed. It is recognised from the words of its error (see [Gemini through agy](#gemini-through-agy)), so a run that hit the limit may show as failed (code 1) instead of code 3. Fix once seen.
+- A command not allowed in `~/.gemini/antigravity-cli/settings.json` (`permissions.allow`) is denied and ends the Gemini run early, so the answer may be partial; the denial shows in Needs you.
+- Open `agy` sessions are not detected, so they do not show in the lanes and do not count as callers in the Map.
+- agy's output format is undocumented and may change between versions; aolangai reads every field as untrusted, but a change can break Gemini runs or its quota.
 
 Terminal and environment:
 

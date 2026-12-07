@@ -38,25 +38,29 @@ function setup(o: { plans?: boolean; refreshQuotaEveryMs?: number; explain?: (te
 const runOf = (s: AppState, id: number) => s.runs.find((r) => r.id === id);
 
 describe("the sample", () => {
-  test("three accounts with the sample names, modes and quota", () => {
+  test("four accounts with the sample names, modes and quota, one of them Gemini with a weekly window only", () => {
     const s = sampleState(NOW);
     expect(s.accounts.map((a) => [a.name, a.accepting])).toEqual([
       ["Personal", false],
       ["Work", true],
       ["Side project", true],
+      ["Gemini", true],
     ]);
     const status = (name: string) => s.statuses.find((x) => x.accountId === s.accounts.find((a) => a.name === name)!.id)!;
     expect(status("Personal").sevenDay?.usedPct).toBe(91);
     expect([status("Work").fiveHour?.usedPct, status("Work").sevenDay?.usedPct, status("Work").models?.length]).toEqual([36, 32, 1]);
     expect([status("Side project").fiveHour?.usedPct, status("Side project").sevenDay?.usedPct]).toEqual([4, 12]);
     expect(s.accounts.find((a) => a.name === "Side project")!.allowedDirs).toEqual(["~/Projects/side"]);
+    expect(s.accounts.find((a) => a.name === "Gemini")).toMatchObject({ provider: "antigravity" });
+    expect(s.accounts.find((a) => a.name === "Gemini")!.configDir).toBeUndefined();
+    expect([status("Gemini").fiveHour, status("Gemini").sevenDay?.usedPct]).toEqual([undefined, 23]);
     expect(s.app).toEqual({ packaged: true, openAtLogin: false, claudeFound: true, agyFound: true });
   });
 
-  test("one running run, two done, one failed, one denied; Needs you shows the failed, the denied and the reserve", () => {
+  test("one running run, three done (one of them on Gemini), one failed, one denied; Needs you shows the failed, the denied and the reserve", () => {
     const s = sampleState(NOW);
     const kinds = s.runs.map((r) => (r.status === "done" && r.denials?.length ? "denied" : r.status)).sort();
-    expect(kinds).toEqual(["denied", "done", "done", "failed", "running"]);
+    expect(kinds).toEqual(["denied", "done", "done", "done", "failed", "running"]);
     expect(needsYou(s, NOW).map((a) => a.kind).sort()).toEqual(["denied", "failed", "reserve"]);
     // newest first, as the real state
     expect(s.runs.map((r) => r.id)).toEqual([...s.runs.map((r) => r.id)].sort((a, b) => b - a));
@@ -108,7 +112,7 @@ describe("createDemoBridge", () => {
     const got = await bridge.invoke("getState");
     expect(got).toEqual(sample);
     got.accounts.length = 0;
-    expect((await bridge.invoke("getState")).accounts).toHaveLength(3);
+    expect((await bridge.invoke("getState")).accounts).toHaveLength(4);
   });
 
   test("toggling accepting pushes a state with the change", async () => {
@@ -133,7 +137,7 @@ describe("createDemoBridge", () => {
     const id = (name: string) => s.accounts.find((a) => a.name === name)!.id;
     await expect(bridge.invoke("deleteAccount", id("Work"))).rejects.toThrow("runs in progress");
     await bridge.invoke("deleteAccount", id("Personal"));
-    expect(last().accounts.map((a) => a.name)).toEqual(["Work", "Side project"]);
+    expect(last().accounts.map((a) => a.name)).toEqual(["Work", "Side project", "Gemini"]);
     expect(last().desktopAccountId).toBeUndefined();
   });
 

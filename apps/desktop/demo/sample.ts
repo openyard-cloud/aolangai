@@ -29,11 +29,14 @@ const TERMINAL_APP = "/System/Applications/Utilities/Terminal.app";
 export const PERSONAL = "personal";
 export const WORK = "work";
 export const SIDE_PROJECT = "side";
+export const GEMINI = "gemini";
 
 const accounts: Account[] = [
   { id: PERSONAL, name: "Personal", accepting: false, allowedDirs: [], reservePct: 90 },
   { id: WORK, name: "Work", configDir: "~/.claude-work", accepting: true, allowedDirs: [], reservePct: 90 },
   { id: SIDE_PROJECT, name: "Side project", configDir: "~/.claude-side", accepting: true, allowedDirs: ["~/Projects/side"], reservePct: 80 },
+  // A Gemini account has no config dir: agy keeps its own login. It takes work only when named.
+  { id: GEMINI, name: "Gemini", provider: "antigravity", accepting: true, allowedDirs: [], reservePct: 90 },
 ];
 
 function statuses(now: number): AccountStatus[] {
@@ -59,6 +62,13 @@ function statuses(now: number): AccountStatus[] {
       fiveHour: { usedPct: 4, resetsAt: now + 4 * H + 30 * MIN },
       sevenDay: { usedPct: 12, resetsAt: dayAt(now, 5, 7) },
       quotaAt: now - 70 * S,
+      connection,
+    },
+    {
+      // agy reports a weekly window only.
+      accountId: GEMINI,
+      sevenDay: { usedPct: 23, resetsAt: dayAt(now, 3, 6) },
+      quotaAt: now - 55 * S,
       connection,
     },
   ];
@@ -194,6 +204,29 @@ function runs(now: number): Run[] {
       createdAt: now - 160 * MIN,
       finishedAt: now - 130 * MIN,
     },
+    {
+      ...base,
+      id: 42,
+      label: "README review",
+      prompt: "Read the README and docs/ and list what no longer matches the code. Do not change any file.",
+      cwd: APP,
+      accountId: GEMINI,
+      sessionId: "demo-conversation-42",
+      readOnly: true,
+      primaryWorker: true,
+      status: "done",
+      result: lines(
+        "Three places in the docs no longer match the code:",
+        "",
+        "- `README.md` still says the CLI takes `--out`; it was renamed `--output` in 2.2.0",
+        "- `docs/config.md` lists `retries` with a default of 3; `src/config.ts` sets 5",
+        "- `docs/api.md` documents `parse(text, strict)`, a signature that no longer exists",
+      ),
+      inputTokens: 31_870,
+      outputTokens: 1_420,
+      createdAt: now - 205 * MIN,
+      finishedAt: now - 201 * MIN,
+    },
   ];
 }
 
@@ -264,6 +297,7 @@ const STEPS: Record<number, Step[]> = {
     tool("Run: npm run typecheck"),
     say("The migration and the model change are ready, not applied."),
   ],
+  42: [tool("Read README.md"), tool("Search: --out"), tool("Read config.ts"), tool("Read api.md")],
   45: [tool("Run: git log --oneline v2.2.0..HEAD"), tool("Read CHANGELOG.md"), tool("Edit CHANGELOG.md")],
   44: [
     tool("Search: outDir"),

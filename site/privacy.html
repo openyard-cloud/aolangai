@@ -81,7 +81,7 @@ footer a { color: var(--text); }
 <main>
 <div class="wrap">
 <h1>Privacy policy</h1>
-<p class="muted">Last updated: 23 November 2026</p>
+<p class="muted">Last updated: 7 December 2026</p>
 
 <p>aolangai is a macOS app and a command, <code>aolangai</code>, that run on your Mac. This page lists what they read and write there, what leaves your Mac, and what this website does.</p>
 
@@ -96,6 +96,9 @@ footer a { color: var(--text); }
 <h2>What it reads in a Claude config dir</h2>
 <p>Only two things: <code>settings.json</code>, which it opens in your editor when you ask, and its own skill file. It reads nothing else there, does not touch the Keychain, and never reads, stores or forwards a login token. Logging in goes through Claude's own <code>claude auth login</code>.</p>
 
+<h2>Gemini accounts and <code>agy</code></h2>
+<p>A Gemini account runs through Google's Antigravity CLI, <code>agy</code>. The app and the command start the <code>agy</code> you installed: to do the work you name the account for, and with <code>agy --output-format json -p /usage</code> to read the weekly quota and to check the account. That ask sends no prompt to a model. <code>agy</code> keeps its own Google login in <code>~/.gemini</code>; aolangai does not read or store it, and <b>Log in</b> only opens Terminal running <code>agy</code>. The one file of agy's that the app touches is <code>~/.gemini/antigravity-cli/settings.json</code>, which it opens in your editor when you ask (it creates an empty one when it is missing). Nothing new leaves your Mac through aolangai.</p>
+
 <h2>What it reads from other programs</h2>
 <ul>
 <li>Every 10 seconds the app lists the processes on your Mac with <code>ps</code> (process id, parent, user, terminal, start time, executable path), to find open sessions and the app that hosts each one, and keeps only the Claude Code processes of your macOS user. Claude Code installed with npm can run under the name <code>node</code>, so for your own <code>node</code> processes the app also reads the command line with <code>ps</code>; it looks only at the program and its first argument, to tell whether the process is Claude Code, and uses, stores and logs nothing else of it. To show each session on the right account, it reads the environment of those processes with <code>ps</code> and uses exactly one value from it, <code>CLAUDE_CONFIG_DIR</code>, a folder path. For <code>ANTHROPIC_API_KEY</code>, <code>ANTHROPIC_AUTH_TOKEN</code> and <code>CLAUDE_CODE_OAUTH_TOKEN</code> it only looks at whether the name is present. No other value is used, stored or logged. The environment of Claude desktop's sessions is not read.</li>
@@ -106,11 +109,11 @@ footer a { color: var(--text); }
 </ul>
 
 <h2>What leaves your Mac</h2>
-<p>The app and the command send nothing anywhere themselves: no analytics, no crash reports, no update checks. The only network use is the <code>claude</code> you installed, which aolangai runs to ask for each account's quota, to check that an account is logged in, and to do the work you delegate, and which you use in the Terminal sessions it opens for you, all under your own login, the same as when you use Claude Code yourself. A link in a run's result opens in your browser only when you click it.</p>
+<p>The app and the command send nothing anywhere themselves: no analytics, no crash reports, no update checks. The only network use is the <code>claude</code> you installed (and, for a Gemini account, the <code>agy</code> you installed), which aolangai runs to ask for each account's quota, to check that an account is logged in, and to do the work you delegate, and which you use in the Terminal sessions it opens for you, all under your own login, the same as when you use Claude Code yourself. A link in a run's result opens in your browser only when you click it.</p>
 
 <h2>This website</h2>
 <p>This site sets no cookies. Its home page counts visits with Cloudflare Web Analytics: Cloudflare, which serves this site, adds a script from <code>static.cloudflareinsights.com</code> to that page, and the script reports the page view and how fast the page loaded to Cloudflare, through <code>/cdn-cgi/rum</code> on this site. <a href="https://www.cloudflare.com/web-analytics/">Cloudflare states</a> that Web Analytics uses no cookies or other storage in your browser and does not fingerprint visitors. This page and the demo do not run that script, and the site loads nothing else from other origins.</p>
-<p>The demo runs in your browser on invented accounts and runs; it makes no network request and talks neither to Claude nor to your Mac.</p>
+<p>The demo runs in your browser on invented accounts and runs; it makes no network request and talks neither to Claude, nor to Gemini, nor to your Mac.</p>
 
 <h2>Removing everything</h2>
 <p>Deleting <code>aolangai.app</code> does not remove what the app wrote outside itself. Remove these yourself:</p>
