@@ -178,6 +178,16 @@ describe("dispatch: Gemini accounts", () => {
     expect(fs.existsSync(agyLogFile)).toBe(false);
   });
 
+  it("a Gemini account marked not-logged-in is not asked for quota, and a named run on it is refused as not logged in without starting agy", async () => {
+    gemini();
+    repos.status.set({ accountId: "g", connection: { state: "not-logged-in", detail: "agy is not logged in", checkedAt: 1 } });
+    agyScript({ lines: [agyInit("c1"), agyDone("c1")] });
+    const e = await refusedWith(dispatch(deps(), req({ account: "Gemini" })), "no-account");
+    expect(e.exclusions).toEqual([expect.objectContaining({ accountId: "g", reason: "not-logged-in" })]);
+    expect(asked).toEqual([]);
+    expect(fs.existsSync(agyLogFile)).toBe(false);
+  });
+
   it("a missing executable for the account's provider refuses the run as not-installed", async () => {
     gemini();
     addAccount("a");

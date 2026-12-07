@@ -422,6 +422,36 @@ describe("QuotaPoller", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  test("a Gemini account marked not-logged-in is never asked (each ask opens a login tab); a Claude one still is", async () => {
+    const repos = setup(["c"]);
+    repos.accounts.insert(account("g", { provider: "antigravity" }));
+    const loggedOut = { state: "not-logged-in" as const, detail: "agy is not logged in", checkedAt: 1 };
+    repos.status.set({ accountId: "g", connection: loggedOut });
+    repos.status.set({ accountId: "c", connection: { state: "not-logged-in", checkedAt: 1 } });
+    const calls: string[] = [];
+    const poller = new QuotaPoller(repos, async (a) => (calls.push(a.id), RESPONSE));
+    poller.start(INTERVAL);
+    await vi.advanceTimersByTimeAsync(INTERVAL * 3);
+    poller.stop();
+    expect(calls).toEqual(["c", "c", "c", "c"]);
+    expect(repos.status.get("g")?.connection).toEqual(loggedOut);
+  });
+
+  test("a Gemini account is asked again once it is no longer marked not-logged-in (Check or Log in cleared it)", async () => {
+    const repos = setup([]);
+    repos.accounts.insert(account("g", { provider: "antigravity" }));
+    repos.status.set({ accountId: "g", connection: { state: "not-logged-in", checkedAt: 1 } });
+    const calls: string[] = [];
+    const poller = new QuotaPoller(repos, async (a) => (calls.push(a.id), RESPONSE));
+    poller.start(INTERVAL);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toEqual([]);
+    repos.status.set({ accountId: "g", connection: { state: "connected", checkedAt: 2 } });
+    await vi.advanceTimersByTimeAsync(INTERVAL);
+    poller.stop();
+    expect(calls).toEqual(["g"]);
+  });
+
   test("accounts added later are picked up on the next tick", async () => {
     const repos = setup(["p"]);
     const calls: string[] = [];

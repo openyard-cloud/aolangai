@@ -163,6 +163,8 @@ export class QuotaPoller {
       if ((this.nextPollAt.get(a.id) ?? 0) > Date.now()) continue;
       // A provider whose CLI is not installed is not asked: that is no error of the account.
       if ((this.fetch as { has?: (p: Provider) => boolean }).has?.(providerOf(a)) === false) continue;
+      // agy opens a Google login tab in the browser each time it is asked while logged out: only Check or Log in asks again.
+      if (providerOf(a) === "antigravity" && this.repos.status.get(a.id)?.connection?.state === "not-logged-in") continue;
       const ac = new AbortController();
       this.inFlight = ac;
       try {
