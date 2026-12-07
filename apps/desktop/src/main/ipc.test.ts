@@ -156,6 +156,14 @@ test("saveAccount editing an existing account: keeps the id, overwrites the fiel
   expect(repos.accounts.list()).toHaveLength(1);
 });
 
+test("saveAccount: the lane toggle still saves an account whose stored permission mode is outside the list; a changed bad value is refused", async () => {
+  const { api, repos } = setup();
+  const a = insertAccount(repos, { accepting: false, permissionMode: "legacyMode" });
+  expect((await api.saveAccount({ ...a, accepting: true })).accepting).toBe(true);
+  expect(repos.accounts.get(a.id)?.permissionMode).toBe("legacyMode");
+  await expect(api.saveAccount({ ...a, permissionMode: "otherMode" })).rejects.toThrow(/permission mode/i);
+});
+
 test("saveAccount changing the config dir: the old quota and connection are dropped", async () => {
   const { api, repos } = setup();
   const a = await api.saveAccount({ ...newAccount(), configDir: "/tmp/one" });

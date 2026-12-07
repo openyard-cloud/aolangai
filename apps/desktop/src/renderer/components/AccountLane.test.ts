@@ -143,6 +143,11 @@ test("no plan: says the account cannot use its Claude plan, with Claude's text a
   expect(h).not.toContain(">Log in<");
 });
 
+test("a Gemini lane never warns about the reserve", () => {
+  const h = html({ accounts: [account({ provider: "antigravity", reservePct: 70 })], statuses: [status({ sevenDay: { usedPct: 99 }, quotaAt: NOW })] });
+  expect(h).not.toContain("over the reserve");
+});
+
 test("over the reserve, and could not get quota", () => {
   const over = html({ accounts: [account({ reservePct: 70 })], statuses: [status({ sevenDay: { usedPct: 72 }, quotaAt: NOW })] });
   expect(over).toContain("used 72%, over the reserve of 70%");

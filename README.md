@@ -48,7 +48,7 @@ A card at the top of the window walks you through these steps.
 1. **Add your accounts** in **Settings → Accounts → Add account**. For the account already logged in, choose **default (~/.claude)**. For any other, choose **let the app create its own folder (auto)**, press **Log in**, then **Check** until it says `connected`.
 2. **Turn on Accepting work** on each account that should take delegated work. An account starts as **Watch only**: its quota shows, but no work goes to it. Your main account can stay that way.
 3. Optional, a Gemini account: **Add account**, choose the provider **Gemini (Antigravity)**, press **Log in** (it opens Terminal running `agy`, which keeps its own login), then **Check**. Turn on **Accepting work**; it still takes work only when named. One Gemini account is supported.
-4. Optional: **Edit** an account to limit it to certain folders, or to change its reserve, the used percentage at which it stops taking work (90 by default).
+4. Optional: **Edit** an account to limit it to certain folders, or to change its reserve, the used percentage at which it stops taking work (90 by default; a Gemini account has none).
 
 ## Use
 

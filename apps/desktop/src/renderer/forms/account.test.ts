@@ -29,6 +29,13 @@ test("accountFromDraft: errors for an empty name and a wrong reserve", () => {
   expect(accountFromDraft({ ...emptyDraft(), name: "A", reservePct: "9.5" }, undefined).errors.reservePct).toBeDefined();
 });
 
+test("a Gemini draft has no reserve field: a bad hidden value never blocks saving, the stored reserve is kept (else 90)", () => {
+  const draft = { ...emptyDraft(), name: "Gemini", provider: "antigravity" as const, reservePct: "abc" };
+  expect(accountFromDraft(draft, undefined)).toMatchObject({ errors: {}, account: { provider: "antigravity", reservePct: 90 } });
+  const stored = account({ id: "g", provider: "antigravity", reservePct: 75 });
+  expect(accountFromDraft({ ...draftFromAccount(stored), reservePct: "" }, stored).account?.reservePct).toBe(75);
+});
+
 test("editing an existing account: keeps the id and the accepting-work switch, never sends auto", () => {
   const existing = account({ id: "x9", accepting: true, configDir: "~/.claude-b", permissionMode: "plan", allowedDirs: ["/a"], model: "m" });
   const d = draftFromAccount(existing);

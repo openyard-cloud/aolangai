@@ -5,7 +5,7 @@ import { errorText } from "../../view/format.js";
 import { api } from "../../state/store.js";
 
 /** Add or edit one account. The main process checks again and its message is shown under the form. */
-export function AccountForm({ existing, onDone }: { existing?: Account; onDone(saved: boolean): void }) {
+export function AccountForm({ existing, geminiExists = false, onDone }: { existing?: Account; /** A Gemini account is already saved: only one is supported, so a new one cannot be Gemini. */ geminiExists?: boolean; onDone(saved: boolean): void }) {
   const [draft, setDraft] = useState<AccountDraft>(() => (existing ? draftFromAccount(existing) : emptyDraft()));
   const [errors, setErrors] = useState<Partial<Record<DraftKey, string>>>({});
   const [failure, setFailure] = useState<string>();
@@ -36,9 +36,10 @@ export function AccountForm({ existing, onDone }: { existing?: Account; onDone(s
       <h3>{existing ? `Edit account ${existing.name}` : "Add account"}</h3>
       <label>Provider
         <select value={draft.provider} disabled={existing !== undefined} onChange={(e) => setProvider(e.target.value as AccountDraft["provider"])}>
-          {PROVIDER_OPTIONS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+          {PROVIDER_OPTIONS.map(([v, label]) => <option key={v} value={v} disabled={v === "antigravity" && geminiExists && !existing}>{label}</option>)}
         </select>
       </label>
+      {geminiExists && !existing && <p className="hint">Only one Gemini account is supported</p>}
       <label>Name<input value={draft.name} onChange={(e) => set("name", e.target.value)} autoFocus />{err("name")}</label>
       {gemini ? (
         <p className="hint">Gemini works through agy, which keeps its own login (Log in opens Terminal on agy). Only one Gemini account is supported, and it takes work only when named.</p>
@@ -60,9 +61,11 @@ export function AccountForm({ existing, onDone }: { existing?: Account; onDone(s
       <label>Allowed folders, one per line (leave empty for anywhere)
         <textarea rows={3} value={draft.allowedDirs} placeholder="~/Projects/app" onChange={(e) => set("allowedDirs", e.target.value)} />
       </label>
-      <label>Reserve (%): at this used percentage or above, the account stops taking new runs
-        <input inputMode="numeric" value={draft.reservePct} onChange={(e) => set("reservePct", e.target.value)} />{err("reservePct")}
-      </label>
+      {!gemini && (
+        <label>Reserve (%): at this used percentage or above, the account stops taking new runs
+          <input inputMode="numeric" value={draft.reservePct} onChange={(e) => set("reservePct", e.target.value)} />{err("reservePct")}
+        </label>
+      )}
       <label>Worker permission mode
         <select value={draft.permissionMode} onChange={(e) => set("permissionMode", e.target.value)}>
           {permissionOptions(draft.permissionMode, draft.provider).map(([v, label]) => <option key={v} value={v}>{label}</option>)}

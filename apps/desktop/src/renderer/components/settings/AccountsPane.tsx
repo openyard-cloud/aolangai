@@ -51,7 +51,7 @@ export function AccountsPane({ accounts, statuses, desktopAccountId, feedback }:
         <p className="hint">The app cannot tell which account Claude desktop is logged in to. If you switch accounts in Claude desktop, change it here too.</p>
       </div>
       {editing === null && <div className="actions"><button className="primary" onClick={() => setEditing({ kind: "new" })}>Add account</button></div>}
-      {editing?.kind === "new" && <AccountForm onDone={() => setEditing(null)} />}
+      {editing?.kind === "new" && <AccountForm geminiExists={accounts.some((a) => providerOf(a) === "antigravity")} onDone={() => setEditing(null)} />}
       {existing && <AccountForm key={existing.id} existing={existing} onDone={() => setEditing(null)} />}
     </div>
   );

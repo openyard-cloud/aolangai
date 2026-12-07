@@ -17,9 +17,11 @@ export type AccountInput = Omit<Account, "id"> & { id?: string };
 /**
  * Checks an account the owner typed in (with an error per problem) and returns it cleaned up: trimmed name, defaults for
  * missing fields. `others` are the accounts it must not collide with (every account except itself). Pure: the caller
- * decides the id, resolves "auto" and sets `accepting`.
+ * decides the id, resolves "auto" and sets `accepting`. `existing` is the stored account being saved: a permission mode it
+ * already has is kept even when the list of modes no longer has it, so the account can still be toggled; only a changed
+ * mode is checked.
  */
-export function cleanAccount(input: AccountInput, others: Account[]): Omit<Account, "id" | "accepting"> {
+export function cleanAccount(input: AccountInput, others: Account[], existing?: Account): Omit<Account, "id" | "accepting"> {
   const name = (input.name ?? "").trim();
   if (!name) throw new Error("The account needs a name");
   if (others.some((o) => o.name.trim().toLowerCase() === name.toLowerCase())) throw new Error(`An account named "${name}" already exists`);
@@ -50,7 +52,7 @@ export function cleanAccount(input: AccountInput, others: Account[]): Omit<Accou
 
   const model = input.model?.trim() || undefined;
   const permissionMode = input.permissionMode?.trim() || undefined;
-  if (permissionMode !== undefined && !(antigravity ? AGY_MODES : CLAUDE_MODES).includes(permissionMode)) {
+  if (permissionMode !== undefined && permissionMode !== existing?.permissionMode?.trim() && !(antigravity ? AGY_MODES : CLAUDE_MODES).includes(permissionMode)) {
     throw new Error(`The permission mode "${permissionMode}" is not one of: ${(antigravity ? AGY_MODES : CLAUDE_MODES).join(", ")}`);
   }
   return {

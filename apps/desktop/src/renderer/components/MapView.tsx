@@ -11,6 +11,10 @@ const HEIGHT = 420;
 const HW = 75;
 const HH = 32;
 const BAR = 100;
+/** The bar of a node whose number is not the 5h window: shorter, so its label fits beside it. */
+const BAR_LABELLED = 50;
+/** Longest window name written beside a bar, cut with an ellipsis. */
+const WINDOW_NAME_MAX = 8;
 /** Account names longer than this are cut with an ellipsis; the full name is the tooltip. */
 const NAME_MAX = 18;
 
@@ -26,7 +30,8 @@ function edgeText(e: MapEdge): string {
   return [count(e.runs.length, "run"), e.running > 0 && `${e.running} running`, e.failed > 0 && `${e.failed} failed`].filter(Boolean).join(" · ");
 }
 
-const short = (name: string) => (name.length > NAME_MAX ? `${name.slice(0, NAME_MAX - 1)}…` : name);
+const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
+const short = (name: string) => cut(name, NAME_MAX);
 
 /** Where the line from `a` towards `b` leaves `a`'s box. */
 function border(a: MapNode, b: MapNode): { x: number; y: number } {
@@ -98,7 +103,12 @@ export function MapView({ state, now, onOpenAccount }: MapViewProps) {
         </defs>
         {nodes.map((n) => {
           const lane = laneOf.get(n.id);
-          const fiveHour = lane?.status ? quotaRows(lane.status, now).find((r) => r.label === "5h") : undefined;
+          // The 5h window, else the first one with a number (a Gemini account has Week or per-model rows, no 5h).
+          const rows = lane?.status ? quotaRows(lane.status, now).filter((r) => r.pct !== undefined) : [];
+          const shown = rows.find((r) => r.label === "5h") ?? rows[0];
+          const bar = shown && shown.label !== "5h" ? BAR_LABELLED : BAR;
+          const percent = shown?.pct !== undefined ? `${Math.round(shown.pct)}%` : undefined;
+          const meta = !shown || percent === undefined ? "5h" : shown.label === "5h" ? percent : `${cut(shown.label, WINDOW_NAME_MAX)} ${percent}`;
           const label = n.unknown ? "Unknown caller" : n.name;
           const sessions = lane ? count(lane.sessions.length, "session") : undefined;
           const act = () => onOpenAccount(n.id);
@@ -117,11 +127,11 @@ export function MapView({ state, now, onOpenAccount }: MapViewProps) {
               <text className="node-name" x={n.x - HW + 12} y={n.y - 10}>{short(label)}</text>
               {lane && (
                 <>
-                  <rect className="map-bar" x={n.x - HW + 12} y={n.y + 1} width={BAR} height={5} rx={2.5} />
-                  {fiveHour?.pct !== undefined && (
-                    <rect className={`map-fill ${fiveHour.level}`} x={n.x - HW + 12} y={n.y + 1} width={(BAR * Math.min(100, Math.max(0, fiveHour.pct))) / 100} height={5} rx={2.5} />
+                  <rect className="map-bar" x={n.x - HW + 12} y={n.y + 1} width={bar} height={5} rx={2.5} />
+                  {shown?.pct !== undefined && (
+                    <rect className={`map-fill ${shown.level}`} x={n.x - HW + 12} y={n.y + 1} width={(bar * Math.min(100, Math.max(0, shown.pct))) / 100} height={5} rx={2.5} />
                   )}
-                  <text className="node-meta" x={n.x - HW + 12 + BAR + 6} y={n.y + 7}>{fiveHour?.pct !== undefined ? `${Math.round(fiveHour.pct)}%` : "5h"}</text>
+                  <text className="node-meta" x={n.x - HW + 12 + bar + 6} y={n.y + 7}>{meta}</text>
                   <text className="node-meta" x={n.x - HW + 12} y={n.y + 22}>{sessions}</text>
                 </>
               )}

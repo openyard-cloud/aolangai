@@ -321,7 +321,7 @@ export function createApi(deps: ApiDeps): MainApi {
           const others = repos.accounts.list().filter((a) => a.id !== id);
           // An input without a provider (an older caller) keeps the stored one; the store does the same on update.
           const withProvider = input.provider === undefined && existing?.provider !== undefined ? { ...input, provider: existing.provider } : input;
-          const cleaned = cleanAccount(wantsAuto && providerOf(withProvider) === "claude" ? { ...withProvider, configDir: path.join(profilesRoot, id) } : withProvider, others);
+          const cleaned = cleanAccount(wantsAuto && providerOf(withProvider) === "claude" ? { ...withProvider, configDir: path.join(profilesRoot, id) } : withProvider, others, existing);
           // A new account never takes work until the owner turns it on.
           const account: Account = { id, ...cleaned, accepting: existing ? Boolean(input.accepting) : false };
           if (existing) {
@@ -404,7 +404,7 @@ export function createApi(deps: ApiDeps): MainApi {
     async openAccountSettings(id) {
       const account = accountOrThrow(id);
       if (providerOf(account) === "antigravity") {
-        // agy's settings (permissions.allow lives here) may not exist yet: make the folder and an empty file so an editor can open it, never touching an existing one.
+        // agy's settings (permissions.allow lives here) may not exist yet: make the folder and a file containing `{}` so an editor can open it, never touching an existing one.
         const agyDir = path.join(os.homedir(), ".gemini", "antigravity-cli");
         const agyFile = path.join(agyDir, "settings.json");
         fs.mkdirSync(agyDir, { recursive: true });

@@ -66,6 +66,11 @@ test("account just crossed reservePct: notice that it has used N%, over the rese
   expect(n).toEqual([{ title: "aolangai", body: "Account Personal has used 92%, over the reserve of 90%" }]);
 });
 
+test("a Gemini account crossing its reserve is not announced: the reserve does not apply to it", () => {
+  const gem = account({ provider: "antigravity" });
+  expect(noticesFor(state({ accounts: [gem], statuses: [status(80)] }), state({ accounts: [gem], statuses: [status(95)] }))).toEqual([]);
+});
+
 test("exactly reservePct counts as crossing; already above the reserve is not announced again", () => {
   expect(noticesFor(state({ statuses: [status(89)] }), state({ statuses: [status(90)] }))).toHaveLength(1);
   expect(noticesFor(state({ statuses: [status(90)] }), state({ statuses: [status(95)] }))).toEqual([]);
@@ -127,6 +132,13 @@ test("trayQuotaLines: account with both windows, percentages rounded", () => {
 test("trayQuotaLines: only the 7-day window; per-model windows are not shown", () => {
   const s = quotaState([{ accountId: "a1", sevenDay: { usedPct: 30 }, models: [{ name: "Fable", usedPct: 99 }] }]);
   expect(trayQuotaLines(s, NOW)).toEqual(["Personal  week 30%"]);
+});
+
+test("trayQuotaLines: no 5h or week but per-model rows (a Gemini account): they are shown instead of 'no data yet'", () => {
+  const s = quotaState([{ accountId: "a1", models: [{ name: "Gemini Models", usedPct: 12.4 }, { name: "Claude", usedPct: 3 }] }]);
+  expect(trayQuotaLines(s, NOW)).toEqual(["Personal  Gemini Models 12% · Claude 3%"]);
+  const limit = { message: "m", until: at(14, 5), at: NOW - 1000 };
+  expect(trayQuotaLines(quotaState([{ accountId: "a1", models: [{ name: "Gemini Models", usedPct: 100 }], limit }]), NOW)).toEqual(["Personal  Gemini Models 100% · limited until 14:05"]);
 });
 
 test("trayQuotaLines: no data yet (no status, or an empty status)", () => {

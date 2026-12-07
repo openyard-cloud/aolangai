@@ -40,3 +40,14 @@ test("cleanAccount: Claude accounts keep today's modes; agy's accept-edits is no
   }
   expect(() => cleanAccount(claude({ permissionMode: "accept-edits" }), [])).toThrow(/permission mode/i);
 });
+
+test("cleanAccount: a mode the account already has stored is accepted even if the list no longer has it; a changed value is still checked", () => {
+  const stored = claude({ permissionMode: "legacyMode" });
+  expect(() => cleanAccount({ ...stored }, [], stored)).not.toThrow();
+  expect(cleanAccount({ ...stored }, [], stored)).toMatchObject({ permissionMode: "legacyMode" });
+  expect(() => cleanAccount({ ...stored, permissionMode: "otherLegacy" }, [], stored)).toThrow(/permission mode/i);
+  expect(() => cleanAccount({ ...stored, permissionMode: "auto" }, [], stored)).not.toThrow();
+  const storedGemini: Account = { ...claude({ id: "g1", name: "Gemini", permissionMode: "plan" }), provider: "antigravity" };
+  expect(() => cleanAccount(gemini({ permissionMode: "plan" }), [], storedGemini)).not.toThrow();
+  expect(() => cleanAccount(gemini({ permissionMode: "plan" }), [])).toThrow(/permission mode/i);
+});

@@ -43,7 +43,9 @@ export function accountFromDraft(d: AccountDraft, existing: Account | undefined)
   const errors: Partial<Record<DraftKey, string>> = {};
   const name = d.name.trim();
   if (name === "") errors.name = "The account needs a name";
-  const reserve = d.reservePct.trim() === "" ? Number.NaN : Number(d.reservePct);
+  // A Gemini account has no reserve (it runs only when named, which skips it): the field is hidden and never checked.
+  const gemini = d.provider === "antigravity";
+  const reserve = gemini ? (existing?.reservePct ?? 90) : d.reservePct.trim() === "" ? Number.NaN : Number(d.reservePct);
   if (!Number.isInteger(reserve) || reserve < 0 || reserve > 100) errors.reservePct = "The reserve must be a whole number from 0 to 100";
   let configDir: string | undefined;
   // A Gemini account has no config dir: agy keeps its own login, so what the Claude fields hold is ignored.
