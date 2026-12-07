@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
-import { childEnv } from "../accounts/env.js";
+import { AGY_NOT_LOGGED_IN, childEnv } from "../accounts/env.js";
 import { providerOf, type Provider } from "../types.js";
 import type { UsageFetch } from "./usage-fetcher.js";
 
@@ -9,6 +9,9 @@ export const AGY_USAGE_ARGS = ["--output-format", "json", "-p", "/usage"];
 const KILL_GRACE_MS = 1_000;
 const STDOUT_CAP = 1_000_000;
 const STDERR_SHOWN = 300;
+/** What agy prints on stderr when it wants a login; it then waits (about 60 s) for one. */
+const LOGIN_WANTED = /authentication required/i;
+const LOGIN_WANTED_LEN = "Authentication required".length;
 
 export interface AgyUsageFetcherOptions {
   /** The installed `agy` CLI. */
@@ -44,13 +47,15 @@ export function createAgyUsageFetcher(o: AgyUsageFetcherOptions): UsageFetch {
           try { child.kill(sig); } catch { /* already gone */ }
         }
       };
-      const onAbort = () => {
+      // Stops agy (its whole group) and rejects with `why`.
+      const stop = (why: Error) => {
         if (stopped) return;
         stopped = true;
         killGroup("SIGTERM");
         killTimer = setTimeout(() => killGroup("SIGKILL"), KILL_GRACE_MS);
-        reject(cancelled());
+        reject(why);
       };
+      const onAbort = () => stop(cancelled());
       const end = () => {
         signal.removeEventListener("abort", onAbort);
         clearTimeout(killTimer);
@@ -62,8 +67,11 @@ export function createAgyUsageFetcher(o: AgyUsageFetcherOptions): UsageFetch {
         if (out.length < STDOUT_CAP) out += c;
       });
       child.stderr.setEncoding("utf8");
+      let seen = ""; // the end of stderr so far, to find the login text even when two chunks split it
       child.stderr.on("data", (c: string) => {
         err = (err + c).slice(-STDERR_SHOWN);
+        seen = (seen + c).slice(-(c.length + LOGIN_WANTED_LEN));
+        if (LOGIN_WANTED.test(seen)) stop(new Error(AGY_NOT_LOGGED_IN));
       });
       child.stdout.on("error", () => {});
       child.stderr.on("error", () => {});
@@ -74,7 +82,7 @@ export function createAgyUsageFetcher(o: AgyUsageFetcherOptions): UsageFetch {
       child.on("close", (code, sig) => {
         end();
         if (stopped) return;
-        if (code !== 0) return reject(new Error(err.trim() || (code === null ? `agy was stopped by signal ${sig ?? "unknown"}` : `agy exited with code ${code}`)));
+        if (code !== 0) return reject(new Error(authFailed(out) ? AGY_NOT_LOGGED_IN : err.trim() || (code === null ? `agy was stopped by signal ${sig ?? "unknown"}` : `agy exited with code ${code}`)));
         try {
           resolve(JSON.parse(out));
         } catch {
@@ -83,6 +91,16 @@ export function createAgyUsageFetcher(o: AgyUsageFetcherOptions): UsageFetch {
       });
       signal.addEventListener("abort", onAbort, { once: true });
     });
+}
+
+/** Whether agy's JSON result is an error about authentication (what it prints once a login wait is stopped). */
+function authFailed(out: string): boolean {
+  try {
+    const error = (JSON.parse(out) as { error?: unknown } | null)?.error;
+    return typeof error === "string" && /authentication/i.test(error);
+  } catch {
+    return false;
+  }
 }
 
 /** A quota ask that also says which providers it can ask about (the poller skips the others). */

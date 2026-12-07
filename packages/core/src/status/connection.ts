@@ -1,6 +1,6 @@
 import { providerOf, type ConnectionState, type ConnectionStatus, type Account } from "../types.js";
 import { quotaFromAgyUsage } from "./quota.js";
-import { AGY_NOT_FOUND, CLAUDE_NOT_FOUND, childEnv } from "../accounts/env.js";
+import { AGY_NOT_FOUND, AGY_NOT_LOGGED_IN, CLAUDE_NOT_FOUND, childEnv } from "../accounts/env.js";
 
 export interface CheckDeps {
   exec(cmd: string, args: string[], env: Record<string, string>): Promise<{ code: number; stdout: string }>;
@@ -58,10 +58,11 @@ async function checkAgy(account: Account, deps: CheckDeps): Promise<ConnectionSt
         timer = setTimeout(() => (resolve(TIMEOUT), ac.abort()), limitMs);
       }),
     ]);
-    if (out === TIMEOUT) return status("error", `agy did not answer in ${Math.round(AGY_CHECK_LIMIT_MS / 1000)} s (not logged in? Run agy in Terminal to log in)`);
+    if (out === TIMEOUT) return status("error", `agy did not answer in ${Math.round(limitMs / 1000)} s (not logged in? Run agy in Terminal to log in)`);
     return quotaFromAgyUsage(out) ? status("connected", "Gemini") : status("error", "agy gave no quota numbers (not logged in?)");
   } catch (e) {
-    return status("error", e instanceof Error ? e.message : String(e));
+    const message = e instanceof Error ? e.message : String(e);
+    return message === AGY_NOT_LOGGED_IN ? status("not-logged-in") : status("error", message);
   } finally {
     clearTimeout(timer);
     ac.abort(); // harmless once the ask is over

@@ -4,7 +4,7 @@ import { folderAllowed, selectAccount, usedPct, type Candidate, type Exclusion }
 import { canonicalPath } from "../guards/paths.js";
 import { markLimited, refreshStale, type UsageFetch } from "../status/quota-poller.js";
 import type { Repos } from "../store/repos.js";
-import { providerOf, type Account, type AccountStatus, type Caller, type Limits, type Run } from "../types.js";
+import { providerOf, type Account, type AccountStatus, type Caller, type ConnectionState, type Limits, type Run } from "../types.js";
 import { runAgy } from "./agy-run.js";
 import { NEST_ENV, runClaude } from "./claude-run.js";
 import { processStart, sweepDeadRuns, type ControlOptions } from "./control.js";
@@ -285,8 +285,11 @@ function recordOutcome(deps: DispatchDeps, runId: number, account: Account, out:
         break;
       case "failed": {
         repos.runs.update(runId, { status: "failed", error: out.error, sessionId, finishedAt: now });
-        // Claude Code's own texts: they mean nothing for another provider's worker.
-        const state = providerOf(account) !== "claude" ? undefined : /not logged in/i.test(out.error) ? "not-logged-in" : isNoPlanError(out.error) ? "no-plan" : undefined;
+        // Each worker's own texts: Claude Code's mean nothing for agy, and agy's nothing for Claude Code.
+        const state: ConnectionState | undefined =
+          providerOf(account) === "antigravity"
+            ? /authentication (required|failed)/i.test(out.error) ? "not-logged-in" : undefined
+            : /not logged in/i.test(out.error) ? "not-logged-in" : isNoPlanError(out.error) ? "no-plan" : undefined;
         if (state) {
           // Read now, not before the run: the poller or the app may have written this status meanwhile.
           const current = repos.status.get(accountId) ?? { accountId };

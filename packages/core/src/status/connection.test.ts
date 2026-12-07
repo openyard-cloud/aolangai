@@ -1,4 +1,4 @@
-import { describe, test, expect } from "vitest";
+import { describe, test, expect, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import { AGY_NOT_FOUND, childEnv } from "../accounts/env.js";
@@ -87,20 +87,31 @@ describe("antigravity accounts", () => {
     expect(status).toMatchObject({ state: "connected", detail: "Gemini" });
   });
 
-  test("an answer that never comes: an error that says what to do, after the limit", async () => {
-    const started = Date.now();
-    const status = await checkAccount(gemini, withAgy(() => "/bin/agy", () => new Promise(() => {})));
-    expect(status.state).toBe("error");
-    expect(status.detail).toBe("agy did not answer in 15 s (not logged in? Run agy in Terminal to log in)");
-    expect(Date.now() - started).toBeLessThan(2000);
+  test("an answer that never comes: an error that says what to do, after the default limit of 15 s", async () => {
+    vi.useFakeTimers();
+    try {
+      const { limitMs: _l, ...d } = withAgy(() => "/bin/agy", () => new Promise(() => {}));
+      const pending = checkAccount(gemini, d);
+      await vi.advanceTimersByTimeAsync(14_999);
+      let settled = false;
+      void pending.then(() => (settled = true));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      const status = await pending;
+      expect(status.state).toBe("error");
+      expect(status.detail).toBe("agy did not answer in 15 s (not logged in? Run agy in Terminal to log in)");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  test("an ask that rejects when aborted, like the real fetcher, still gives the 15 s text", async () => {
+  test("an ask that rejects when aborted, like the real fetcher, still gives the timeout text", async () => {
     const abortingAsk = (_a: Account, signal: AbortSignal) =>
       new Promise<unknown>((_res, rej) => signal.addEventListener("abort", () => rej(new Error("The quota check was cancelled")), { once: true }));
     const status = await checkAccount(gemini, { ...deps({ which: () => "/bin/agy" }).deps, agyUsage: abortingAsk, limitMs: 20 });
     expect(status.state).toBe("error");
-    expect(status.detail).toBe("agy did not answer in 15 s (not logged in? Run agy in Terminal to log in)");
+    expect(status.detail).toMatch(/^agy did not answer in \d+ s \(not logged in\? Run agy in Terminal to log in\)$/);
   });
 
   test("the ask is aborted when the limit passes", async () => {
@@ -112,6 +123,17 @@ describe("antigravity accounts", () => {
   test("another failure carries its message", async () => {
     const status = await checkAccount(gemini, withAgy(() => "/bin/agy", async () => Promise.reject(new Error("agy exited with code 1"))));
     expect(status).toMatchObject({ state: "error", detail: "agy exited with code 1" });
+  });
+
+  test("agy is not logged in: the state is not-logged-in, so the lane offers Log in", async () => {
+    const status = await checkAccount(gemini, withAgy(() => "/bin/agy", async () => Promise.reject(new Error("agy is not logged in"))));
+    expect(status.state).toBe("not-logged-in");
+  });
+
+  test("the timeout text names the limit in use, in seconds", async () => {
+    const hang = () => new Promise<unknown>(() => {});
+    expect((await checkAccount(gemini, { ...withAgy(() => "/bin/agy", hang), limitMs: 20 })).detail).toBe("agy did not answer in 0 s (not logged in? Run agy in Terminal to log in)");
+    expect((await checkAccount(gemini, { ...withAgy(() => "/bin/agy", hang), limitMs: 1500 })).detail).toBe("agy did not answer in 2 s (not logged in? Run agy in Terminal to log in)");
   });
 
   test("an answer without numbers is an error that points at the login", async () => {

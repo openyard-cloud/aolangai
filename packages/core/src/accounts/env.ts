@@ -51,6 +51,8 @@ export const CLAUDE_SEARCH_DIRS = [path.join(os.homedir(), ".local/bin"), "/opt/
 /** What the command, the app and the connection check say when `claude` is not found; names CLAUDE_SEARCH_DIRS (a test keeps them in step). */
 export const CLAUDE_NOT_FOUND = "The claude command was not found on the PATH or in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, /usr/bin or /bin";
 /** Same for `agy`, the command that runs Gemini accounts. */
+/** What an agy ask rejects with when agy wants a login (the poller and Check turn it into the not-logged-in state). */
+export const AGY_NOT_LOGGED_IN = "agy is not logged in";
 export const AGY_NOT_FOUND = "The agy command was not found on the PATH or in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, /usr/bin or /bin";
 
 /** Finds an executable on PATH plus the usual macOS install dirs (GUI apps start with a short PATH). */

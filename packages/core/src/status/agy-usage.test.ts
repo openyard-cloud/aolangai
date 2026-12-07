@@ -8,6 +8,9 @@ import { createAgyUsageFetcher, createProviderFetch } from "./agy-usage.js";
 
 const account: Account = { id: "g", name: "Gemini", accepting: true, allowedDirs: [], reservePct: 90, provider: "antigravity" };
 const USAGE = fs.readFileSync(new URL("./fixtures/agy-usage.json", import.meta.url), "utf8").trim();
+// What agy prints when it is not logged in (a real capture): the login URL on stderr, then, once stopped, an ERROR result.
+const LOGGED_OUT_STDERR = fs.readFileSync(new URL("./fixtures/agy-usage-logged-out.stderr", import.meta.url), "utf8");
+const LOGGED_OUT_JSON = fs.readFileSync(new URL("./fixtures/agy-usage-logged-out.json", import.meta.url), "utf8").trim();
 
 let fake: FakeClaude;
 let work: string;
@@ -66,6 +69,33 @@ describe("createAgyUsageFetcher", () => {
   it("rejects on a non-zero exit, with stderr", async () => {
     script({ stderr: "not logged in", exitCode: 1 });
     await expect(createAgyUsageFetcher({ agyPath: fake.agyPath, cwd: work })(account, new AbortController().signal)).rejects.toThrow(/not logged in/);
+  });
+
+  it("agy asking for a login (stderr 'Authentication required') is stopped at once: its group is killed and the ask rejects as not logged in", async () => {
+    script({ stderr: LOGGED_OUT_STDERR, delayMs: 60_000, lines: [LOGGED_OUT_JSON], exitCode: 1 });
+    const started = Date.now();
+    const caught = createAgyUsageFetcher({ agyPath: fake.agyPath, cwd: work })(account, new AbortController().signal).catch((e: Error) => e);
+    const e = (await caught) as Error;
+    expect(e.message).toBe("agy is not logged in");
+    expect(Date.now() - started).toBeLessThan(5000);
+    const { pid } = JSON.parse(fs.readFileSync(logFile, "utf8")) as { pid: number };
+    expect(await until(() => !alive(pid), 3000)).toBe(true);
+  });
+
+  it("the login text is found in any case, and wherever it falls in a long stderr", async () => {
+    script({ stderr: "x".repeat(2000) + "\nAUTHENTICATION REQUIRED. Please visit\n" + "y".repeat(2000), delayMs: 60_000 });
+    const e = (await createAgyUsageFetcher({ agyPath: fake.agyPath, cwd: work })(account, new AbortController().signal).catch((x: Error) => x)) as Error;
+    expect(e.message).toBe("agy is not logged in");
+  });
+
+  it("a non-zero exit whose JSON error talks about authentication rejects as not logged in", async () => {
+    script({ lines: [LOGGED_OUT_JSON], exitCode: 1 });
+    await expect(createAgyUsageFetcher({ agyPath: fake.agyPath, cwd: work })(account, new AbortController().signal)).rejects.toThrow("agy is not logged in");
+  });
+
+  it("a non-zero exit with another JSON error keeps the stderr / exit text", async () => {
+    script({ lines: [JSON.stringify({ status: "ERROR", error: "boom" })], exitCode: 1 });
+    await expect(createAgyUsageFetcher({ agyPath: fake.agyPath, cwd: work })(account, new AbortController().signal)).rejects.toThrow("agy exited with code 1");
   });
 
   it("an agy killed by a signal (not our abort) says so", async () => {

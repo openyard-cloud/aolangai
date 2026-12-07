@@ -1,3 +1,4 @@
+import { AGY_NOT_LOGGED_IN } from "../accounts/env.js";
 import type { Repos } from "../store/repos.js";
 import { providerOf, type Provider, type Account, type AccountLimit, type AccountStatus } from "../types.js";
 import { parseLimitMessage, quotaFromAgyUsage, quotaFromUsageResponse } from "./quota.js";
@@ -38,12 +39,14 @@ export async function refreshQuota(repos: Repos, fetch: UsageFetch, a: Account, 
   });
   let res: unknown;
   let error: string | undefined;
+  let loginWanted = false; // agy said it is not logged in
   try {
     const out = await Promise.race([fetch(a, ac.signal), gate]);
     if (out === CANCELLED) return current();
     if (out === TIMEOUT) error = "Could not get quota: timed out";
     else res = out;
   } catch (e) {
+    loginWanted = e instanceof Error && e.message === AGY_NOT_LOGGED_IN;
     error = `Could not get quota: ${(e instanceof Error ? e.message : String(e)).slice(0, ERROR_CAP)}`;
   } finally {
     clearTimeout(timer);
@@ -63,7 +66,8 @@ export async function refreshQuota(repos: Repos, fetch: UsageFetch, a: Account, 
     const status = current();
     if (!snap || unreadable) {
       const pollError = error ?? (snap ? "Could not read the quota numbers" : noNumbers(res, antigravity));
-      return save(repos, { ...status, pollError, pollErrorAt: at });
+      const connection = loginWanted && antigravity ? { state: "not-logged-in" as const, detail: AGY_NOT_LOGGED_IN, checkedAt: at } : status.connection;
+      return save(repos, { ...status, ...(connection ? { connection } : {}), pollError, pollErrorAt: at });
     }
 
     const { pollError: _, pollErrorAt: _e, fiveHour: _5, sevenDay: _7, models: _m, ...rest } = status;

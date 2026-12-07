@@ -219,6 +219,16 @@ describe("dispatch: Gemini accounts", () => {
   });
 });
 
+describe("dispatch: a Gemini run that fails on authentication", () => {
+  it.each(["authentication failed or timed out", "Authentication required. Please visit the URL to log in"])("'%s' marks the account not-logged-in", async (error) => {
+    addAccount("g", { name: "Gemini", provider: "antigravity" });
+    agyScript({ lines: [agyInit("c1"), { event: "result", result: { status: "ERROR", error, conversation_id: "c1" } }], exitCode: 1 });
+    const run = await dispatch(deps(), req({ account: "Gemini" }));
+    expect(run.status).toBe("failed");
+    expect(repos.status.get("g")?.connection).toMatchObject({ state: "not-logged-in", detail: error });
+  });
+});
+
 describe("dispatch: choosing and running", () => {
   it("runs on the account with the most quota left and records the finished run", async () => {
     addAccount("a");

@@ -562,6 +562,24 @@ describe("refreshQuota: Gemini accounts", () => {
     expect(res.sevenDay).toBeDefined();
   });
 
+  test("an ask that fails with 'agy is not logged in' marks the account not-logged-in; a later good answer clears it", async () => {
+    const repos = createRepos(openDb(":memory:"));
+    repos.accounts.insert(account("g", { provider: "antigravity" }));
+    const a = repos.accounts.get("g")!;
+    const res = await refreshQuota(repos, async () => Promise.reject(new Error("agy is not logged in")), a, () => NOW);
+    expect(res.pollError).toBe("Could not get quota: agy is not logged in");
+    expect(stored(repos, "g")!.connection).toEqual({ state: "not-logged-in", detail: "agy is not logged in", checkedAt: NOW });
+    await refreshQuota(repos, async () => AGY, a, () => NOW + 1);
+    expect(stored(repos, "g")!.connection).toEqual({ state: "connected", checkedAt: NOW + 1 });
+  });
+
+  test("another failed ask leaves the connection alone", async () => {
+    const repos = createRepos(openDb(":memory:"));
+    repos.accounts.insert(account("g", { provider: "antigravity" }));
+    await refreshQuota(repos, async () => Promise.reject(new Error("agy exited with code 1")), repos.accounts.get("g")!, () => NOW);
+    expect(stored(repos, "g")!.connection).toBeUndefined();
+  });
+
   test("a missing CLI is a failed ask with its name", async () => {
     const repos = createRepos(openDb(":memory:"));
     repos.accounts.insert(account("g", { provider: "antigravity" }));
