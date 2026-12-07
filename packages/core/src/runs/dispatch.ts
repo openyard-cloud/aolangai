@@ -157,8 +157,8 @@ async function refreshCandidates(deps: DispatchDeps, fetch: UsageFetch, req: Dis
       accounts = named.length === 1 ? named : []; // an unknown or ambiguous name is refused later, in order
     }
     const eligible = accounts.filter(
-      // An account without a plan is still asked: numbers coming back is how a paid plan is noticed.
-      (a) => providerOf(a) === "claude" && a.accepting && repos.status.get(a.id)?.connection?.state !== "not-logged-in" && folderAllowed(a, cwd),
+      // An account without a plan is still asked: numbers coming back is how a paid plan is noticed. One whose CLI is not installed is not.
+      (a) => a.accepting && pathFor(deps, a) !== undefined && repos.status.get(a.id)?.connection?.state !== "not-logged-in" && folderAllowed(a, cwd),
     );
     await refreshStale(repos, fetch, eligible, limits.quotaStaleMs, deps.now);
   } catch {

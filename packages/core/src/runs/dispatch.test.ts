@@ -190,6 +190,26 @@ describe("dispatch: Gemini accounts", () => {
     expect(fs.existsSync(agyLogFile)).toBe(false);
   });
 
+  it("a named Gemini run asks agy's quota first; with numbers back it carries no quota note", async () => {
+    gemini();
+    agyScript({ lines: [agyInit("c1"), agyDone("c1")] });
+    const askedGemini: string[] = [];
+    const agyAnswer = { command: { data: { groups: [{ name: "Gemini Models", buckets: [{ remaining_fraction: 0.8, reset_time: "2026-12-14T08:15:49Z" }] }] } } };
+    const run = await dispatch(deps({ fetch: async (a) => (askedGemini.push(a.id), agyAnswer) }), req({ account: "Gemini" }));
+    expect(askedGemini).toEqual(["g"]);
+    expect(repos.status.get("g")?.sevenDay?.usedPct).toBeCloseTo(20, 9);
+    expect(run).toMatchObject({ status: "done", accountId: "g" });
+    expect(run.note).toBeUndefined();
+  });
+
+  it("a named Gemini run whose quota ask fails still runs, with the no-numbers note", async () => {
+    gemini();
+    agyScript({ lines: [agyInit("c1"), agyDone("c1")] });
+    const run = await dispatch(deps({ fetch: async () => { throw new Error("agy not installed"); } }), req({ account: "Gemini" }));
+    expect(run.status).toBe("done");
+    expect(run.note).toBe("No quota numbers for this account");
+  });
+
   it("claude's not-logged-in text on a Gemini run does not mark the account", async () => {
     gemini();
     agyScript({ lines: [agyInit("c1"), { event: "result", result: { status: "ERROR", error: "Not logged in", conversation_id: "c1" } }], exitCode: 1 });

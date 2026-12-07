@@ -54,6 +54,40 @@ export function quotaFromUsageResponse(res: unknown): QuotaSnapshot | null {
   return out;
 }
 
+/**
+ * What `agy --output-format json -p /usage` printed: `command.data.groups[].buckets[]`, each bucket with a
+ * `remaining_fraction` (0..1) and an ISO `reset_time`. One group with one bucket is the weekly window; several groups
+ * are `models` named after the group (a group with several buckets counts by its most used one). A bucket with nothing
+ * left blocks the account until its reset. Anything else is null: the answer proves nothing.
+ */
+export function quotaFromAgyUsage(res: unknown): QuotaSnapshot | null {
+  const groups = isObject(res) && isObject(res.command) && isObject(res.command.data) ? res.command.data.groups : undefined;
+  if (!Array.isArray(groups)) return null;
+  const read: { name: string; window: QuotaWindow }[] = [];
+  for (const g of groups) {
+    if (!isObject(g) || !Array.isArray(g.buckets)) continue;
+    let best: QuotaWindow | undefined;
+    for (const b of g.buckets) {
+      if (!isObject(b) || typeof b.remaining_fraction !== "number" || !Number.isFinite(b.remaining_fraction)) continue;
+      const w = windowOf(clampPct(100 * (1 - b.remaining_fraction)), optMs(isoMs(b.reset_time)));
+      if (w && (!best || w.usedPct > best.usedPct)) best = w;
+    }
+    if (best) read.push({ name: typeof g.name === "string" && g.name ? g.name : "Gemini", window: best });
+  }
+  if (read.length === 0) return null;
+  const out: QuotaSnapshot = {};
+  const only = groups.length === 1 && isObject(groups[0]) && Array.isArray(groups[0].buckets) && groups[0].buckets.length === 1;
+  if (only) out.sevenDay = read[0]!.window;
+  else out.models = read.map((r) => ({ name: r.name, ...r.window }));
+  const full = read.map((r) => r.window).filter((w) => w.usedPct >= 100);
+  if (full.length) {
+    // Several full windows: usable again only once the last of them resets.
+    const until = full.every((w) => w.resetsAt !== undefined) ? Math.max(...full.map((w) => w.resetsAt!)) : undefined;
+    out.blocked = { message: "Out of weekly Gemini quota", ...(until !== undefined ? { until } : {}) };
+  }
+  return out;
+}
+
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const RESETS = /resets (?:([A-Za-z]{3}) (\d{1,2}) at )?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?: \(([^)]+)\))?/i;
 

@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   CLAUDE_NOT_FOUND,
   checkAccount,
+  createAgyUsageFetcher,
   mergeChecked,
   expandHome,
   folderAllowed,
@@ -340,7 +341,10 @@ export function createApi(deps: ApiDeps): MainApi {
       ),
 
     async checkAccount(id) {
-      const checked = await checkAccount(accountOrThrow(id), { exec: deps.exec, which: deps.which });
+      // The Gemini check asks agy for its quota; the executable is looked up per check, so an install shows up at once.
+      const agy = deps.which("agy");
+      const agyUsage = agy ? createAgyUsageFetcher({ agyPath: agy, cwd: path.join(deps.userData, "quota-probe") }) : undefined;
+      const checked = await checkAccount(accountOrThrow(id), { exec: deps.exec, which: deps.which, ...(agyUsage ? { agyUsage } : {}) });
       let connection = checked;
       // The check takes a while; re-read the status now so a quota update that landed meanwhile survives. A no-plan
       // mark outlives a check that only sees the login.

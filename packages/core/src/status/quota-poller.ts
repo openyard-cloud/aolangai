@@ -1,6 +1,6 @@
 import type { Repos } from "../store/repos.js";
-import type { Account, AccountLimit, AccountStatus } from "../types.js";
-import { parseLimitMessage, quotaFromUsageResponse } from "./quota.js";
+import { providerOf, type Account, type AccountLimit, type AccountStatus } from "../types.js";
+import { parseLimitMessage, quotaFromAgyUsage, quotaFromUsageResponse } from "./quota.js";
 import type { UsageFetch } from "./usage-fetcher.js";
 
 export { type UsageFetch } from "./usage-fetcher.js";
@@ -52,7 +52,8 @@ export async function refreshQuota(repos: Repos, fetch: UsageFetch, a: Account, 
   }
   if (signal?.aborted) return current();
 
-  const snap = error ? null : quotaFromUsageResponse(res);
+  const antigravity = providerOf(a) === "antigravity";
+  const snap = error ? null : antigravity ? quotaFromAgyUsage(res) : quotaFromUsageResponse(res);
   // An answer with no readable window (the experimental API changed shape) proves nothing about the account.
   const unreadable = snap && !snap.fiveHour && !snap.sevenDay && !snap.models && !snap.blocked;
   const at = now();
@@ -61,7 +62,7 @@ export async function refreshQuota(repos: Repos, fetch: UsageFetch, a: Account, 
   return repos.tx(() => {
     const status = current();
     if (!snap || unreadable) {
-      const pollError = error ?? (snap ? "Could not read the quota numbers" : noNumbers(res));
+      const pollError = error ?? (snap ? "Could not read the quota numbers" : noNumbers(res, antigravity));
       return save(repos, { ...status, pollError, pollErrorAt: at });
     }
 
@@ -173,7 +174,8 @@ export class QuotaPoller {
 }
 
 /** Why an answer had no numbers: one that offers rate limits but sends none comes from an account without a plan. */
-function noNumbers(res: unknown): string {
+function noNumbers(res: unknown, antigravity: boolean): string {
+  if (antigravity) return "agy gave no quota numbers (not logged in?)";
   const r = typeof res === "object" && res !== null ? (res as Record<string, unknown>) : {};
   return r.rate_limits_available === true && r.rate_limits === null
     ? "Claude gave no quota numbers for this account (no Claude plan?)"

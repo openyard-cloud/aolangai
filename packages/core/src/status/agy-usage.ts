@@ -1,0 +1,95 @@
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import { childEnv } from "../accounts/env.js";
+import { providerOf } from "../types.js";
+import type { UsageFetch } from "./usage-fetcher.js";
+
+export const AGY_USAGE_ARGS = ["--output-format", "json", "-p", "/usage"];
+/** After SIGTERM, how long before the whole process group gets SIGKILL. */
+const KILL_GRACE_MS = 1_000;
+const STDOUT_CAP = 1_000_000;
+const STDERR_SHOWN = 300;
+
+export interface AgyUsageFetcherOptions {
+  /** The installed `agy` CLI. */
+  agyPath: string;
+  /** An empty folder the app owns; never a project folder. */
+  cwd: string;
+}
+
+/**
+ * Asks agy for the weekly quota (`agy --output-format json -p /usage`): no prompt reaches a model. The process runs in
+ * its own group (agy starts MCP servers as children), so an abort reaches all of it: SIGTERM, then SIGKILL after 1 s.
+ * The answer is untrusted JSON. Rejects with a short reason on a failed start, a non-zero exit or unreadable output.
+ */
+export function createAgyUsageFetcher(o: AgyUsageFetcherOptions): UsageFetch {
+  return (account, signal) =>
+    new Promise((resolve, reject) => {
+      const cancelled = () => new Error("The quota check was cancelled");
+      if (signal.aborted) return reject(cancelled());
+      fs.mkdirSync(o.cwd, { recursive: true });
+      const env = childEnv(process.env, account);
+      delete env.CLAUDE_CONFIG_DIR; // agy keeps its own login
+      const child = spawn(o.agyPath, AGY_USAGE_ARGS, { cwd: o.cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+
+      let out = "";
+      let err = "";
+      let stopped = false;
+      let killTimer: NodeJS.Timeout | undefined;
+      const killGroup = (sig: NodeJS.Signals) => {
+        try {
+          if (child.pid) process.kill(-child.pid, sig);
+          else child.kill(sig);
+        } catch {
+          try { child.kill(sig); } catch { /* already gone */ }
+        }
+      };
+      const onAbort = () => {
+        if (stopped) return;
+        stopped = true;
+        killGroup("SIGTERM");
+        killTimer = setTimeout(() => killGroup("SIGKILL"), KILL_GRACE_MS);
+        reject(cancelled());
+      };
+      const end = () => {
+        signal.removeEventListener("abort", onAbort);
+        clearTimeout(killTimer);
+        if (stopped) killGroup("SIGKILL"); // stragglers of the group that ignored SIGTERM
+      };
+
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (c: string) => {
+        if (out.length < STDOUT_CAP) out += c;
+      });
+      child.stderr.setEncoding("utf8");
+      child.stderr.on("data", (c: string) => {
+        err = (err + c).slice(-STDERR_SHOWN);
+      });
+      child.stdout.on("error", () => {});
+      child.stderr.on("error", () => {});
+      child.on("error", (e) => {
+        end();
+        reject(e);
+      });
+      child.on("close", (code) => {
+        end();
+        if (stopped) return;
+        if (code !== 0) return reject(new Error(err.trim() || `agy exited with code ${code}`));
+        try {
+          resolve(JSON.parse(out));
+        } catch {
+          reject(new Error("Could not read the output of agy /usage"));
+        }
+      });
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+}
+
+/** One quota ask for every account: each goes to the CLI of its provider; a CLI that is not installed rejects by name. */
+export function createProviderFetch(f: { claude?: UsageFetch; agy?: UsageFetch }): UsageFetch {
+  return (account, signal) => {
+    const antigravity = providerOf(account) === "antigravity";
+    const ask = antigravity ? f.agy : f.claude;
+    return ask ? ask(account, signal) : Promise.reject(new Error(`${antigravity ? "agy" : "claude"} not installed`));
+  };
+}

@@ -5,6 +5,8 @@ import {
   AGY_NOT_FOUND,
   CLAUDE_NOT_FOUND,
   DispatchRefused,
+  createAgyUsageFetcher,
+  createProviderFetch,
   createUsageFetcher,
   dispatch,
   findExecutable,
@@ -140,13 +142,15 @@ export async function runCommand(o: RunOptions, c: RunContext): Promise<number> 
 
   let fetch: UsageFetch | undefined;
   if (c.env.AOLANGAI_NO_QUOTA_REFRESH !== "1") {
-    // The quota ask is claude's; without claude there is nothing to ask (Gemini accounts are not asked yet).
+    // Each account is asked by its own CLI; a CLI that is not installed is not asked.
+    const quotaCwd = path.join(path.dirname(c.dbFile), "quota-probe");
     const ask = c.env.AOLANGAI_TEST_QUOTA_HANG
       ? hangingAsk(c.env.AOLANGAI_TEST_QUOTA_HANG)
-      : claudePath
-        ? createUsageFetcher({ claudePath, cwd: path.join(path.dirname(c.dbFile), "quota-probe") })
-        : undefined;
-    if (ask) fetch = (a, signal) => ask(a, AbortSignal.any([signal, abort.signal]));
+      : createProviderFetch({
+          ...(claudePath ? { claude: createUsageFetcher({ claudePath, cwd: quotaCwd }) } : {}),
+          ...(agyPath ? { agy: createAgyUsageFetcher({ agyPath, cwd: quotaCwd }) } : {}),
+        });
+    fetch = (a, signal) => ask(a, AbortSignal.any([signal, abort.signal]));
   }
 
   const caller = callerFor(o, c);

@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createRepos, createUsageFetcher, defaultInstallPaths, findExecutable, openDb, QuotaPoller, type Db } from "@aolangai/core";
+import { createAgyUsageFetcher, createProviderFetch, createRepos, createUsageFetcher, defaultInstallPaths, findExecutable, openDb, QuotaPoller, type Db } from "@aolangai/core";
 import { INVOKE_CHANNEL, NOTICE_CHANNEL, STATE_CHANNEL, type AppNotice, type AppState } from "../shared/api.js";
 import { createApi, dispatch, type MainApi } from "./ipc.js";
 import { cliPaths, cliRuntime } from "./runtime.js";
@@ -193,11 +193,21 @@ async function main() {
   const maintenance = startMaintenance(api, { intervalMs: SWEEP_MS, sessionsMs: SESSIONS_MS });
   createWindow();
 
-  // Plan quota every minute; an empty app-owned folder as cwd, no prompt is ever sent. No claude, no poller.
+  // Plan quota every minute, each account asked by its own CLI; an empty app-owned folder as cwd, no prompt is ever sent.
+  // Neither claude nor agy installed: no poller.
   const claude = findExecutable("claude");
-  const poller = claude
-    ? new QuotaPoller(createRepos(pollerDb), createUsageFetcher({ claudePath: claude, cwd: path.join(app.getPath("userData"), "quota-probe") }))
-    : undefined;
+  const agy = findExecutable("agy");
+  const quotaCwd = path.join(app.getPath("userData"), "quota-probe");
+  const poller =
+    claude || agy
+      ? new QuotaPoller(
+          createRepos(pollerDb),
+          createProviderFetch({
+            ...(claude ? { claude: createUsageFetcher({ claudePath: claude, cwd: quotaCwd }) } : {}),
+            ...(agy ? { agy: createAgyUsageFetcher({ agyPath: agy, cwd: quotaCwd }) } : {}),
+          }),
+        )
+      : undefined;
   poller?.start();
   const stopWatching = watchStore(db, STORE_WATCH_MS, maintenance.pushState);
 

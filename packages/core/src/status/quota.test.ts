@@ -1,5 +1,6 @@
 import { describe, test, expect } from "vitest";
-import { parseLimitMessage, quotaFromUsageResponse } from "./quota.js";
+import fs from "node:fs";
+import { parseLimitMessage, quotaFromAgyUsage, quotaFromUsageResponse } from "./quota.js";
 
 // Trimmed from a real response (a team account).
 const RESPONSE = {
@@ -102,4 +103,67 @@ test("several full windows: the one that resets last blocks, with its model", ()
   );
   expect(q?.blocked).toEqual({ message: "Out of weekly quota", until: Date.parse("2026-11-22T18:00:00Z") });
   expect(quotaFromUsageResponse(withLimits({ model_scoped: [{ display_name: "Fable", utilization: 100, resets_at: "2026-11-22T18:00:00Z" }] }))?.blocked?.model).toBe("Fable");
+});
+
+// A real `agy --output-format json -p /usage` answer (nothing personal in it).
+const AGY_USAGE = JSON.parse(fs.readFileSync(new URL("./fixtures/agy-usage.json", import.meta.url), "utf8")) as { command: { data: { groups: { buckets: Record<string, unknown>[] }[] } } };
+const agyUsage = (groups: unknown[]) => ({ status: "SUCCESS", command: { name: "usage", data: { groups } } });
+const bucket = (remaining: unknown, reset = "2026-12-14T08:15:35Z") => ({ id: "b", name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: remaining, reset_time: reset });
+
+describe("quotaFromAgyUsage", () => {
+  test("reads the real answer: one group, one bucket is the weekly window", () => {
+    const q = quotaFromAgyUsage(AGY_USAGE)!;
+    expect(q.sevenDay!.usedPct).toBeCloseTo(100 * (1 - 0.9716320037841797), 6);
+    expect(q.sevenDay!.resetsAt).toBe(Date.parse("2026-12-14T08:15:49Z"));
+    expect(q.models).toBeUndefined();
+    expect(q.blocked).toBeUndefined();
+  });
+
+  test("a quarter left is 75 % used", () => {
+    expect(quotaFromAgyUsage(agyUsage([{ name: "Gemini Models", buckets: [bucket(0.25)] }]))).toEqual({
+      sevenDay: { usedPct: 75, resetsAt: Date.parse("2026-12-14T08:15:35Z") },
+    });
+  });
+
+  test("several groups become models named after the group", () => {
+    const q = quotaFromAgyUsage(
+      agyUsage([
+        { name: "Gemini Models", buckets: [bucket(0.5)] },
+        { name: "Other Models", buckets: [bucket(0.9, "2026-12-15T00:00:00Z")] },
+      ]),
+    )!;
+    expect(q.sevenDay).toBeUndefined();
+    expect(q.models).toHaveLength(2);
+    expect(q.models![0]).toEqual({ name: "Gemini Models", usedPct: 50, resetsAt: Date.parse("2026-12-14T08:15:35Z") });
+    expect(q.models![1]!.name).toBe("Other Models");
+    expect(q.models![1]!.usedPct).toBeCloseTo(10, 9);
+  });
+
+  test("nothing left blocks the account until the reset", () => {
+    expect(quotaFromAgyUsage(agyUsage([{ name: "Gemini Models", buckets: [bucket(0)] }]))).toEqual({
+      sevenDay: { usedPct: 100, resetsAt: Date.parse("2026-12-14T08:15:35Z") },
+      blocked: { message: "Out of weekly Gemini quota", until: Date.parse("2026-12-14T08:15:35Z") },
+    });
+  });
+
+  test("a fraction outside 0..1 is clamped; a bucket with no readable fraction is dropped; no reset time is fine", () => {
+    expect(quotaFromAgyUsage(agyUsage([{ name: "G", buckets: [bucket(-0.5)] }]))!.sevenDay!.usedPct).toBe(100);
+    expect(quotaFromAgyUsage(agyUsage([{ name: "G", buckets: [bucket(7)] }]))!.sevenDay!.usedPct).toBe(0);
+    expect(quotaFromAgyUsage(agyUsage([{ name: "G", buckets: [bucket("0.5")] }]))).toBeNull();
+    expect(quotaFromAgyUsage(agyUsage([{ name: "G", buckets: [{ remaining_fraction: 0.5 }] }]))).toEqual({ sevenDay: { usedPct: 50 } });
+  });
+
+  test.each<[string, unknown]>([
+    ["empty object", {}],
+    ["null", null],
+    ["a string", "Gemini Models 97%"],
+    ["an array", []],
+    ["no command", { status: "SUCCESS" }],
+    ["groups not an array", { command: { data: { groups: {} } } }],
+    ["no groups", agyUsage([])],
+    ["a group that is not an object", agyUsage([null, "x"])],
+    ["buckets not an array", agyUsage([{ name: "G", buckets: 3 }])],
+  ])("not the expected shape (%s) is null", (_n, v) => {
+    expect(quotaFromAgyUsage(v)).toBeNull();
+  });
 });
