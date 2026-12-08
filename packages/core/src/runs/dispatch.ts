@@ -5,7 +5,8 @@ import { canonicalPath } from "../guards/paths.js";
 import { markLimited, refreshStale, type UsageFetch } from "../status/quota-poller.js";
 import type { Repos } from "../store/repos.js";
 import { providerInfo } from "../providers.js";
-import { providerOf, type Account, type AccountStatus, type Caller, type ConnectionState, type Limits, type Provider, type Run } from "../types.js";
+import type { Account, AccountStatus, Caller, ConnectionState, Limits, Run } from "../types.js";
+import { canAsk } from "../status/agy-usage.js";
 import { runAgy } from "./agy-run.js";
 import { NEST_ENV, runClaude } from "./claude-run.js";
 import { runCursor } from "./cursor-run.js";
@@ -163,7 +164,7 @@ async function refreshCandidates(deps: DispatchDeps, fetch: UsageFetch, req: Dis
     const eligible = accounts.filter(
       // An account without a plan is still asked: numbers coming back is how a paid plan is noticed. One whose CLI is not installed is not.
       // A provider the fetch cannot ask about (no `has`: it asks them all) is left alone, so no error is stored on its accounts.
-      (a) => a.accepting && pathFor(deps, a) !== undefined && (fetch as { has?: (p: Provider) => boolean }).has?.(providerOf(a)) !== false && repos.status.get(a.id)?.connection?.state !== "not-logged-in" && folderAllowed(a, cwd),
+      (a) => a.accepting && pathFor(deps, a) !== undefined && canAsk(fetch, a) && repos.status.get(a.id)?.connection?.state !== "not-logged-in" && folderAllowed(a, cwd),
     );
     await refreshStale(repos, fetch, eligible, limits.quotaStaleMs, deps.now);
   } catch {

@@ -1,7 +1,8 @@
 import { AGY_NOT_LOGGED_IN } from "../accounts/env.js";
 import type { Repos } from "../store/repos.js";
 import { providerInfo } from "../providers.js";
-import { providerOf, type Provider, type Account, type AccountLimit, type AccountStatus } from "../types.js";
+import { canAsk } from "./agy-usage.js";
+import type { Account, AccountLimit, AccountStatus } from "../types.js";
 import { parseLimitMessage, quotaFromAgyUsage, quotaFromUsageResponse } from "./quota.js";
 import type { UsageFetch } from "./usage-fetcher.js";
 
@@ -164,7 +165,7 @@ export class QuotaPoller {
       if (this.stopped) return;
       if ((this.nextPollAt.get(a.id) ?? 0) > Date.now()) continue;
       // A provider whose CLI is not installed is not asked: that is no error of the account.
-      if ((this.fetch as { has?: (p: Provider) => boolean }).has?.(providerOf(a)) === false) continue;
+      if (!canAsk(this.fetch, a)) continue;
       // agy opens a Google login tab in the browser each time it is asked while logged out: only Check or Log in asks again.
       if (providerInfo(a).cli === "agy" && this.repos.status.get(a.id)?.connection?.state === "not-logged-in") continue;
       const ac = new AbortController();

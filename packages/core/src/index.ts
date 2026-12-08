@@ -15,7 +15,7 @@ export {
 export * from "./guards/paths.js";
 export { limitedUntil } from "./time.js";
 export { quotaFromAgyUsage, quotaFromUsageResponse, parseLimitMessage, type QuotaSnapshot } from "./status/quota.js";
-export { createAgyUsageFetcher, createProviderFetch, type AgyUsageFetcherOptions, type ProviderFetch } from "./status/agy-usage.js";
+export { canAsk, createAgyUsageFetcher, createProviderFetch, type AgyUsageFetcherOptions, type ProviderFetch } from "./status/agy-usage.js";
 export { createUsageFetcher, type QueryFn, type UsageFetch, type UsageFetcherOptions } from "./status/usage-fetcher.js";
 export { checkAccount, mergeChecked, type CheckDeps } from "./status/connection.js";
 export { POLL_BACKOFF_MS, POLL_TIMEOUT_MS, QuotaPoller, markLimited, refreshQuota, refreshStale } from "./status/quota-poller.js";

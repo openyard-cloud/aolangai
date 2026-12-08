@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Account } from "../types.js";
 import { installFakeClaude, type FakeClaude } from "../testing/fake-claude.js";
-import { createAgyUsageFetcher, createProviderFetch } from "./agy-usage.js";
+import { canAsk, createAgyUsageFetcher, createProviderFetch } from "./agy-usage.js";
 
 const account: Account = { id: "g", name: "Gemini", accepting: true, allowedDirs: [], reservePct: 90, provider: "antigravity" };
 const USAGE = fs.readFileSync(new URL("./fixtures/agy-usage.json", import.meta.url), "utf8").trim();
@@ -172,5 +172,16 @@ describe("createProviderFetch", () => {
     expect(createProviderFetch({ claude, agy }).has("cursor")).toBe(false);
     await expect(createProviderFetch({ agent: async () => "agent" })(cursor, sig)).resolves.toBe("agent");
     expect(createProviderFetch({ agent: async () => "agent" }).has("cursor")).toBe(true);
+  });
+});
+
+describe("canAsk", () => {
+  const cursor = { provider: "cursor" as const };
+  it("is false only for a provider the fetch says it has no ask for; a plain fetch asks them all", () => {
+    const ask = async () => ({});
+    expect(canAsk(createProviderFetch({ claude: ask, agy: ask }), cursor)).toBe(false);
+    expect(canAsk(createProviderFetch({ claude: ask, agy: ask }), {})).toBe(true);
+    expect(canAsk(createProviderFetch({ agent: ask }), cursor)).toBe(true);
+    expect(canAsk(ask, cursor)).toBe(true);
   });
 });

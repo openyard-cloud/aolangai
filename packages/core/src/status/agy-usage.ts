@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import { AGY_NOT_LOGGED_IN, childEnv } from "../accounts/env.js";
 import { PROVIDERS, providerInfo } from "../providers.js";
-import type { Provider } from "../types.js";
+import { providerOf, type Account, type Provider } from "../types.js";
 import type { UsageFetch } from "./usage-fetcher.js";
 
 export const AGY_USAGE_ARGS = ["--output-format", "json", "-p", "/usage"];
@@ -106,6 +106,13 @@ function authFailed(out: string): boolean {
 
 /** A quota ask that also says which providers it can ask about (the poller skips the others). */
 export type ProviderFetch = UsageFetch & { has(provider: Provider): boolean };
+
+/**
+ * Whether this ask can be made for the account: false only when the fetch says (`has`) it has no ask for the account's
+ * provider. A plain fetch (no `has`) asks them all. Every caller that picks accounts to ask goes through this.
+ */
+export const canAsk = (fetch: UsageFetch, account: Pick<Account, "provider">): boolean =>
+  (fetch as { has?: (p: Provider) => boolean }).has?.(providerOf(account)) !== false;
 
 /** One quota ask for every account: each goes to the CLI of its provider; a CLI that is not installed rejects by name. */
 export function createProviderFetch(f: { claude?: UsageFetch; agy?: UsageFetch; agent?: UsageFetch }): ProviderFetch {

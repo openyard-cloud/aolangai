@@ -16,6 +16,7 @@ import {
   processStart,
   usedPct,
   callerOfRun,
+  type Account,
   type Caller,
   type DispatchRequest,
   type Repos,
@@ -164,12 +165,13 @@ export async function runCommand(o: RunOptions, c: RunContext): Promise<number> 
     // Each account is asked by its own CLI; a CLI that is not installed is not asked.
     const quotaCwd = path.join(path.dirname(c.dbFile), "quota-probe");
     const ask = c.env.AOLANGAI_TEST_QUOTA_HANG
-      ? hangingAsk(c.env.AOLANGAI_TEST_QUOTA_HANG)
+      ? (() => { const h = hangingAsk(c.env.AOLANGAI_TEST_QUOTA_HANG!); return createProviderFetch({ claude: h, agy: h }); })()
       : createProviderFetch({
           ...(claudePath ? { claude: createUsageFetcher({ claudePath, cwd: quotaCwd }) } : {}),
           ...(agyPath ? { agy: createAgyUsageFetcher({ agyPath, cwd: quotaCwd }) } : {}),
         });
-    fetch = (a, signal) => ask(a, AbortSignal.any([signal, abort.signal]));
+    // `has` stays on the wrapper: dispatch leaves out the accounts of a provider that has no ask (Cursor, for now).
+    fetch = Object.assign((a: Account, signal: AbortSignal) => ask(a, AbortSignal.any([signal, abort.signal])), { has: ask.has });
   }
 
   const caller = callerFor(o, c);

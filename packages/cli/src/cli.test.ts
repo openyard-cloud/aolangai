@@ -301,6 +301,25 @@ describe("run", () => {
     expect(log().argv).toEqual(expect.arrayContaining(["--resume", "s1"]));
   });
 
+  it("with the quota refresh on, a named Cursor run is not asked for quota and no error is stored on the account", async () => {
+    account("u", { name: "Cursor", provider: "cursor" });
+    repos.status.delete("u");
+    const marker = path.join(work, "asking");
+    delete env.AOLANGAI_NO_QUOTA_REFRESH;
+    env.AOLANGAI_TEST_QUOTA_HANG = marker; // any ask that is made touches the marker, and never answers
+    env.FAKE_AGENT_SCRIPT = JSON.stringify({
+      lines: [
+        { type: "system", subtype: "init", apiKeySource: "login", session_id: "s1", model: "Auto" },
+        { type: "result", subtype: "success", is_error: false, result: "from cursor", session_id: "s1", usage: { inputTokens: 1, outputTokens: 1 } },
+      ],
+    });
+    const r = await cli(["run", "x", "--account", "Cursor"]);
+    expect(r).toMatchObject({ code: 0, stdout: "from cursor\n" });
+    expect(fs.existsSync(marker)).toBe(false);
+    expect(repos.status.get("u")?.pollError).toBeUndefined();
+    expect(repos.status.get("u")?.pollErrorAt).toBeUndefined();
+  });
+
   it("a Cursor account is never a failover target: exit 3 and the reasons say it runs only when named", async () => {
     account("u", { name: "Cursor", provider: "cursor" });
     script(LIMIT);
@@ -417,7 +436,9 @@ describe("run", () => {
       // a limit on the retry stays on Cursor: the account counts as named, so no failover
       env.FAKE_AGENT_SCRIPT = JSON.stringify({ lines: [{ type: "result", subtype: "error", is_error: true, result: "You have hit your usage limit", session_id: "s1" }], exitCode: 1 });
       const limited = await cli(["run", "x again", "--retry-of", "1"]);
+      expect(limited.code).toBe(3);
       expect(limited.stderr).not.toContain("Moving the task");
+      expect(repos.runs.get(3)).toMatchObject({ status: "limited", accountId: "u", retryOf: 1 });
       expect(repos.runs.recent(10).map((x) => x.accountId)).not.toContain("a");
     });
     it("a retry of a Claude run never goes to a Cursor account", async () => {
