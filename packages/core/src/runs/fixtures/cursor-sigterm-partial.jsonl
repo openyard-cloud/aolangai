@@ -1,0 +1,20 @@
+{"type":"system","subtype":"init","apiKeySource":"login","cwd":"/Users/x/proj","session_id":"sess-partial","model":"Auto","permissionMode":"default"}
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Without tools, write a 1500-word story about a lighthouse."}]},"session_id":"sess-partial"}
+{"type":"thinking","subtype":"delta","text":"The","session_id":"sess-partial","timestamp_ms":1796700240909}
+{"type":"thinking","subtype":"delta","text":" user","session_id":"sess-partial","timestamp_ms":1796700240912}
+{"type":"thinking","subtype":"delta","text":" wants","session_id":"sess-partial","timestamp_ms":1796700240912}
+{"type":"thinking","subtype":"delta","text":" me","session_id":"sess-partial","timestamp_ms":1796700240930}
+{"type":"thinking","subtype":"delta","text":" to","session_id":"sess-partial","timestamp_ms":1796700240949}
+{"type":"thinking","subtype":"delta","text":" write","session_id":"sess-partial","timestamp_ms":1796700241056}
+{"type":"thinking","subtype":"delta","text":" a","session_id":"sess-partial","timestamp_ms":1796700241122}
+{"type":"thinking","subtype":"delta","text":" 1500-wor","session_id":"sess-partial","timestamp_ms":1796700241144}
+{"type":"thinking","subtype":"delta","text":"d","session_id":"sess-partial","timestamp_ms":1796700241287}
+{"type":"thinking","subtype":"delta","text":" story","session_id":"sess-partial","timestamp_ms":1796700241312}
+{"type":"thinking","subtype":"delta","text":" about","session_id":"sess-partial","timestamp_ms":1796700241432}
+{"type":"thinking","subtype":"delta","text":" a","session_id":"sess-partial","timestamp_ms":1796700241511}
+{"type":"thinking","subtype":"delta","text":" lighthou","session_id":"sess-partial","timestamp_ms":1796700241559}
+{"type":"thinking","subtype":"delta","text":"se","session_id":"sess-partial","timestamp_ms":1796700241703}
+{"type":"thinking","subtype":"delta","text":" without","session_id":"sess-partial","timestamp_ms":1796700241732}
+{"type":"thinking","subtype":"delta","text":" using","session_id":"sess-partial","timestamp_ms":1796700241871}
+{"type":"thinking","subtype":"delta","text":" tools.","session_id":"sess-partial","timestamp_ms":1796700241959}
+{"type":"thinking","subtype":"completed","session_id":"sess-partial","timestamp_ms":1796700242428}

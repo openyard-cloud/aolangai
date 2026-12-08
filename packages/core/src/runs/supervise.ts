@@ -4,7 +4,7 @@ import type { StreamReader } from "./claude-stream.js";
 
 /** What every worker run ends as, whichever CLI ran it. */
 export type WorkerOutcome = ClaudeOutcome;
-export type WorkerLabel = "claude" | "agy";
+export type WorkerLabel = "claude" | "agy" | "agent";
 
 export const KILL_GRACE_MS = 5_000;
 /** After the process exits, wait this long for its stdout to close before reading on without it (a leaked child may hold it). */
@@ -69,7 +69,7 @@ function startTimer(onTimeout: () => void, ms: number): () => void {
 
 const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** What a run needs besides the process itself; `ClaudeRunRequest` and `AgyRunRequest` both carry it. */
+/** What a run needs besides the process itself; `ClaudeRunRequest`, `AgyRunRequest` and `CursorRunRequest` all carry it. */
 export interface SuperviseOptions {
   cwd: string;
   timeoutMs: number;
