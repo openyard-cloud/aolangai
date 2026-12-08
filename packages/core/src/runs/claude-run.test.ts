@@ -484,6 +484,13 @@ describe("decideOutcome (what a finished run was)", () => {
     expect(decideOutcome({ ...base, result: done, stopReason })).toEqual(done);
   });
 
+  it("the foreign-login text is each worker's own: Claude's apiKeyHelper advice only for claude", () => {
+    const text = (label: "claude" | "agy" | "agent") => (decideOutcome({ ...base, foreignKeySource: "k", label }) as { error: string }).error;
+    expect(text("claude")).toContain("apiKeyHelper");
+    expect(text("agent")).not.toContain("apiKeyHelper");
+    expect(text("agent")).toContain("agent login");
+  });
+
   it("no result and a stop: stopped, or the timeout", () => {
     expect(decideOutcome({ ...base, stopReason: "abort" })).toEqual({ kind: "stopped", sessionId: "s" });
     expect(decideOutcome({ ...base, stopReason: "timeout", timeoutMs: 600 })).toEqual({ kind: "failed", error: "Timed out after 1 minute", sessionId: "s" });

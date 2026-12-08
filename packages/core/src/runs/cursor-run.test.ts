@@ -130,6 +130,15 @@ describe("runCursor", () => {
     expect((out as { error: string }).error).toMatch(/not running with this account's login \(apiKeySource: api_key\)/);
   });
 
+  it("a foreign login says what Cursor's agent needs (no key in its environment, or agent login), not Claude's apiKeyHelper advice", async () => {
+    script({ lines: [init({ apiKeySource: "api_key" }), success()] });
+    const out = (await runCursor(req())) as { error: string };
+    expect(out.error).toBe(
+      "The worker is not running with this account's login (apiKeySource: api_key). Remove CURSOR_API_KEY or GROK_BUILD_API_KEY from the environment the worker starts in, or log in with agent login.",
+    );
+    expect(out.error).not.toContain("settings.json");
+  });
+
   it("a foreign login hides a result that came with it", async () => {
     script({ lines: [init({ apiKeySource: "api_key" }), success()] });
     expect(await runCursor(req())).toMatchObject({ kind: "failed" });
