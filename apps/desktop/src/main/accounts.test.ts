@@ -69,3 +69,13 @@ test("cleanAccount refuses a second Cursor account; a Gemini and a Cursor accoun
   expect(() => cleanAccount(cursor(), [gem])).not.toThrow();
   expect(() => cleanAccount(gemini(), [first])).not.toThrow();
 });
+
+test("cleanAccount refuses a provider this build does not know", () => {
+  expect(() => cleanAccount({ ...claude(), provider: "mystery" as never }, [])).toThrow('Unknown provider "mystery"');
+  expect(() => cleanAccount({ ...claude(), provider: "constructor" as never }, [])).toThrow('Unknown provider "constructor"');
+});
+
+test("cleanAccount: a stored account of an unknown provider does not break the config dir check of another", () => {
+  const odd: Account = { ...claude({ id: "o1", name: "Odd" }), provider: "mystery" as never };
+  expect(() => cleanAccount({ ...claude(), name: "Other", provider: "claude" }, [odd])).not.toThrow();
+});

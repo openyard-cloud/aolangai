@@ -213,3 +213,10 @@ describe("cursor accounts", () => {
     expect(AGENT_NOT_LOGGED_IN).toBe("agent is not logged in");
   });
 });
+
+test("an account of an unknown provider is not installed: nothing is started", async () => {
+  const d = deps();
+  const status = await checkAccount(account({ provider: "mystery" as never }), d.deps);
+  expect(status).toMatchObject({ state: "not-installed", detail: 'Unknown provider "mystery"' });
+  expect(d.execCalls).toEqual([]);
+});

@@ -295,6 +295,15 @@ describe("dispatch: Cursor accounts", () => {
     expect(asked).toEqual(["a", "c"]);
   });
 
+  it("an account of a provider this build does not know is refused as not-installed (no crash), named or not, and nothing starts", async () => {
+    addAccount("x", { name: "Odd", provider: "mystery" as never });
+    const e = await refusedWith(dispatch(deps(), req({ account: "Odd" })), "no-account");
+    expect(e.exclusions).toEqual([expect.objectContaining({ accountId: "x", reason: "not-installed" })]);
+    await refusedWith(dispatch(deps(), req()), "no-account");
+    expect(asked).toEqual([]);
+    expect(fs.existsSync(logFile) || fs.existsSync(agyLogFile) || fs.existsSync(agentLogFile)).toBe(false);
+  });
+
   it("without the agent command the named run is refused as not-installed", async () => {
     cursor();
     agentScript({ lines: [cursorInit("s1"), cursorDone("s1")] });

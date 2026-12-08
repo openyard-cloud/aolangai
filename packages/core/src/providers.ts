@@ -6,8 +6,8 @@ export interface ProviderInfo {
   label: string;
   /** The name `status` and messages add after an account's name; Claude has none. */
   short?: string;
-  /** The command that runs the account's worker. */
-  cli: "claude" | "agy" | "agent";
+  /** The command that runs the account's worker; "none" for a provider this build does not know (its accounts never run). */
+  cli: "claude" | "agy" | "agent" | "none";
   /** Used only when named (--account): never chosen automatically, and a retry stays on the account. */
   namedOnly: boolean;
   /** The account can have a Claude config dir (CLAUDE_CONFIG_DIR); the others keep their own login. */
@@ -58,5 +58,14 @@ export const PROVIDERS: Record<Provider, ProviderInfo> = {
   },
 };
 
+/**
+ * The table row of a provider. A value this build does not know (a database from a newer build, a bad IPC message) gets
+ * a safe row: no executable, so its account is "not installed" and never runs, named only, no reserve.
+ */
+export const providerInfoOf = (provider: string): ProviderInfo =>
+  Object.prototype.hasOwnProperty.call(PROVIDERS, provider)
+    ? PROVIDERS[provider as Provider]
+    : { label: provider, cli: "none", namedOnly: true, claudeConfigDir: false, reserve: false, modes: null, modelPlaceholder: "" };
+
 /** The table row of an account's provider (an account saved before providers existed is Claude). */
-export const providerInfo = (a: Pick<Account, "provider">): ProviderInfo => PROVIDERS[providerOf(a)];
+export const providerInfo = (a: Pick<Account, "provider">): ProviderInfo => providerInfoOf(providerOf(a));

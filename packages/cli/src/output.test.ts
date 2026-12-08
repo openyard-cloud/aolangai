@@ -141,6 +141,10 @@ describe("refusals", () => {
       "- Claude: claude not installed",
     ]);
   });
+  it("an account of an unknown provider names the provider, without crashing", () => {
+    const ex: Exclusion[] = [{ accountId: "x", name: "Odd", reason: "not-installed" }];
+    expect(refusalLines("no-account", "m", ex, () => ({ reservePct: 90, provider: "mystery" as never }), limits, now)).toEqual(["[aolangai] m", "- Odd: mystery not installed"]);
+  });
   it("a Cursor account that is not installed names agent", () => {
     const ex: Exclusion[] = [{ accountId: "u", name: "Cursor", reason: "not-installed" }];
     const lookup = () => ({ reservePct: 90, provider: "cursor" as const });

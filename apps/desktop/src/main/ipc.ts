@@ -282,6 +282,10 @@ export function createApi(deps: ApiDeps): MainApi {
     if (!agent) throw new Error(AGENT_NOT_FOUND);
     return agent;
   };
+  /** An account of a provider this build does not know has no program to start: say so rather than start Claude. */
+  const unknownProviderCheck = (account: Account, cli: string) => {
+    if (cli === "none") throw new Error(`Unknown provider "${providerOf(account)}"`);
+  };
   const profilesRoot = path.join(deps.userData, "profiles");
   /** Only the folders the app made for itself are created; any other Claude config dir is never touched. */
   const ensureProfileDir = (account: Account) => {
@@ -396,6 +400,7 @@ export function createApi(deps: ApiDeps): MainApi {
     async loginAccount(id) {
       const account = accountOrThrow(id);
       const { cli } = providerInfo(account);
+      unknownProviderCheck(account, cli);
       if (cli === "agent") return void (await deps.runOsascript(agentLoginOsascriptArgs(agentOrThrow())));
       if (cli === "agy") {
         const agy = agyOrThrow();
@@ -412,6 +417,7 @@ export function createApi(deps: ApiDeps): MainApi {
     async openAccountTerminal(id) {
       const account = accountOrThrow(id);
       const { cli } = providerInfo(account);
+      unknownProviderCheck(account, cli);
       const exe = cli === "agent" ? agentOrThrow() : cli === "agy" ? agyOrThrow() : claudeOrThrow();
       const lastCwd = repos.runs.recent(STATE_RUNS).find((r) => r.accountId === id)?.cwd;
       const firstAllowed = account.allowedDirs[0] === undefined ? undefined : expandHome(account.allowedDirs[0]);
@@ -433,6 +439,7 @@ export function createApi(deps: ApiDeps): MainApi {
     async openAccountSettings(id) {
       const account = accountOrThrow(id);
       const { cli } = providerInfo(account);
+      unknownProviderCheck(account, cli);
       if (cli === "agent") {
         // Cursor's settings (permissions.allow lives here) belong to agent: opened only when they exist, never created.
         const file = path.join(os.homedir(), ".cursor", "cli-config.json");
@@ -546,6 +553,7 @@ export function createApi(deps: ApiDeps): MainApi {
       if (run.status === "running" || repos.runs.running().some((r) => r.sessionId === run.sessionId)) throw new Error(SESSION_BUSY);
       const account = accountOrThrow(run.accountId);
       const { cli } = providerInfo(account);
+      unknownProviderCheck(account, cli);
       await deps.runOsascript(
         cli === "agent"
           ? agentResumeOsascriptArgs(agentOrThrow(), run.cwd, run.sessionId)

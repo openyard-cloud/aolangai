@@ -30,7 +30,7 @@ export function AccountsPane({ accounts, statuses, desktopAccountId, feedback }:
             <div className="account-info">
               <div className="cell-name" title={a.name}>{a.name}</div>
               {!providerInfo(a).claudeConfigDir ? (
-                <div className="hint cell-clip" title={`${cliName(providerOf(a))} keeps its own login and settings in ${OWN_HOME[providerOf(a)]}`}>{providerInfo(a).label}</div>
+                <div className="hint cell-clip" title={OWN_HOME[providerOf(a)] ? `${cliName(providerOf(a))} keeps its own login and settings in ${OWN_HOME[providerOf(a)]}` : undefined}>{providerInfo(a).label}</div>
               ) : (
                 <div className="hint cell-clip" title={a.configDir ?? "~/.claude"}>{a.configDir ?? "~/.claude (default)"}</div>
               )}

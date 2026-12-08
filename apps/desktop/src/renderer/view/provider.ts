@@ -41,7 +41,16 @@ export const PROVIDERS: Record<Provider, ProviderInfo> = {
   },
 };
 
-export const providerInfo = (a: Pick<Account, "provider">): ProviderInfo => PROVIDERS[providerOf(a)];
+/** Core's `providerInfoOf` (an unknown provider gets the same safe row: no executable, named only). */
+export const providerInfoOf = (provider: string): ProviderInfo =>
+  Object.prototype.hasOwnProperty.call(PROVIDERS, provider)
+    ? PROVIDERS[provider as Provider]
+    : { label: provider, cli: "none", namedOnly: true, claudeConfigDir: false, reserve: false, modes: null, modelPlaceholder: "" };
 
-/** What the owner calls the program behind a provider: "Claude Code", or the command itself (`agy`, `agent`). */
-export const cliName = (provider: Provider): string => (PROVIDERS[provider].cli === "claude" ? "Claude Code" : PROVIDERS[provider].cli);
+export const providerInfo = (a: Pick<Account, "provider">): ProviderInfo => providerInfoOf(providerOf(a));
+
+/** What the owner calls the program behind a provider: "Claude Code", or the command itself (`agy`, `agent`); an unknown provider, its own name. */
+export const cliName = (provider: Provider): string => {
+  const { cli } = providerInfoOf(provider);
+  return cli === "claude" ? "Claude Code" : cli === "none" ? provider : cli;
+};

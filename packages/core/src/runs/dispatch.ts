@@ -132,7 +132,10 @@ export async function dispatch(deps: DispatchDeps, req: DispatchRequest): Promis
 }
 
 /** The command that runs this account's worker, when it is installed. */
-const pathFor = (deps: DispatchDeps, account: Account): string | undefined => deps.paths[providerInfo(account).cli];
+const pathFor = (deps: DispatchDeps, account: Account): string | undefined => {
+  const { cli } = providerInfo(account);
+  return cli === "none" ? undefined : deps.paths[cli];
+};
 
 /** Canonical folder (`~` expanded, symlinks resolved, no trailing slash); refuses a missing folder or a file. */
 function folderOf(input: string): string {
@@ -285,6 +288,8 @@ function connectionAfterFailure(account: Account, error: string): ConnectionStat
       return /authentication (required|failed)/i.test(error) ? "not-logged-in" : undefined;
     case "agent":
       return /not logged in|authentication required|please log in/i.test(error) ? "not-logged-in" : undefined;
+    case "none":
+      return undefined;
     case "claude":
       return /not logged in/i.test(error) ? "not-logged-in" : isNoPlanError(error) ? "no-plan" : undefined;
   }

@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import { AGY_NOT_LOGGED_IN, childEnv } from "../accounts/env.js";
-import { PROVIDERS, providerInfo } from "../providers.js";
+import { providerInfo, providerInfoOf } from "../providers.js";
 import { providerOf, type Account, type Provider } from "../types.js";
 import type { UsageFetch } from "./usage-fetcher.js";
 
@@ -118,8 +118,13 @@ export const canAsk = (fetch: UsageFetch, account: Pick<Account, "provider">): b
 export function createProviderFetch(f: { claude?: UsageFetch; agy?: UsageFetch; agent?: UsageFetch }): ProviderFetch {
   const fetch: UsageFetch = (account, signal) => {
     const { cli } = providerInfo(account);
-    const ask = f[cli];
-    return ask ? ask(account, signal) : Promise.reject(new Error(`${cli} not installed`));
+    const ask = cli === "none" ? undefined : f[cli];
+    return ask ? ask(account, signal) : Promise.reject(new Error(cli === "none" ? `Unknown provider "${providerOf(account)}"` : `${cli} not installed`));
   };
-  return Object.assign(fetch, { has: (provider: Provider) => f[PROVIDERS[provider].cli] !== undefined });
+  return Object.assign(fetch, {
+    has: (provider: Provider) => {
+      const { cli } = providerInfoOf(provider);
+      return cli !== "none" && f[cli] !== undefined;
+    },
+  });
 }

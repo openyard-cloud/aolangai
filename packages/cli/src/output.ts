@@ -1,7 +1,7 @@
 // Everything the command prints, as pure functions. Lines starting with `[aolangai]` go to stderr; stdout is only the
 // worker's answer (and the denials paragraph) and the output of `status`. Another program reads these strings.
 import path from "node:path";
-import { PROVIDERS, limitedUntil, providerOf, usedPct, type Account, type AccountStatus, type Exclusion, type Limits, type Provider, type QuotaWindow, type RefuseCode, type Run } from "@aolangai/core";
+import { limitedUntil, providerInfoOf, providerOf, usedPct, type Account, type AccountStatus, type Exclusion, type Limits, type Provider, type QuotaWindow, type RefuseCode, type Run } from "@aolangai/core";
 
 export const PREFIX = "[aolangai] ";
 
@@ -94,7 +94,10 @@ function exclusionText(e: Exclusion, detail: AccountDetail, now: number): string
     case "named-only":
       return "only when named (--account)";
     case "not-installed":
-      return `${PROVIDERS[detail.provider].cli} not installed`;
+      {
+      const { cli } = providerInfoOf(detail.provider);
+      return `${cli === "none" ? detail.provider : cli} not installed`;
+    }
   }
 }
 
@@ -195,7 +198,10 @@ export function statusReport(accounts: Account[], statuses: AccountStatus[], run
 }
 
 /** " (Gemini)", " (Cursor)": what marks a non-Claude account after its name. */
-const shortSuffix = (p: Provider): string => (PROVIDERS[p].short ? ` (${PROVIDERS[p].short})` : "");
+const shortSuffix = (p: Provider): string => {
+  const { short } = providerInfoOf(p);
+  return short ? ` (${short})` : "";
+};
 
 const pct = (w: { usedPct: number }) => `${Math.round(w.usedPct)}%`;
 

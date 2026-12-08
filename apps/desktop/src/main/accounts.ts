@@ -1,5 +1,5 @@
 import path from "node:path";
-import { PROVIDERS, normalizeConfigDir, providerOf, type Account } from "@aolangai/core";
+import { PROVIDERS, normalizeConfigDir, providerInfo, providerOf, type Account } from "@aolangai/core";
 
 export { normalizeConfigDir };
 
@@ -31,6 +31,7 @@ export function cleanAccount(input: AccountInput, others: Account[], existing?: 
   }
 
   const provider = providerOf(input);
+  if (!Object.prototype.hasOwnProperty.call(PROVIDERS, provider)) throw new Error(`Unknown provider "${String(provider)}"`);
   const info = PROVIDERS[provider];
   // A provider with no Claude config dir keeps one login of its own (agy, agent), so it has one account.
   if (!info.claudeConfigDir && others.some((o) => providerOf(o) === provider)) throw new Error(`Only one ${info.short ?? info.label} account is supported`);
@@ -43,7 +44,7 @@ export function cleanAccount(input: AccountInput, others: Account[], existing?: 
       throw new Error("The config dir must be left empty or be a full path (starting with / or ~)");
     }
     const dir = normalizeConfigDir(configDir);
-    const clash = others.find((o) => PROVIDERS[providerOf(o)].claudeConfigDir && normalizeConfigDir(o.configDir) === dir);
+    const clash = others.find((o) => providerInfo(o).claudeConfigDir && normalizeConfigDir(o.configDir) === dir);
     if (clash) throw new Error(`Account "${clash.name}" already uses this config dir`);
   }
 

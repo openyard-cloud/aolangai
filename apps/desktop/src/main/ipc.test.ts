@@ -450,6 +450,15 @@ test("openAccountTerminal: cancelling the dialog opens no Terminal and the promi
   expect(s.osascripts).toEqual([]);
 });
 
+test("an account of an unknown provider opens no Terminal and does no login: it says so instead of starting Claude", async () => {
+  const s = setup();
+  insertAccount(s.repos, { provider: "mystery" as never });
+  await expect(s.api.openAccountTerminal("a1")).rejects.toThrow('Unknown provider "mystery"');
+  await expect(s.api.loginAccount("a1")).rejects.toThrow('Unknown provider "mystery"');
+  await expect(s.api.openAccountSettings("a1")).rejects.toThrow('Unknown provider "mystery"');
+  expect(s.osascripts).toEqual([]);
+});
+
 test("openAccountTerminal: a valid folder opens Terminal exactly once with the command line of startOsascriptArgs", async () => {
   const s = setup();
   const [dir] = mkdirs(s.root, "du an");

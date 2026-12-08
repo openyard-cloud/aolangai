@@ -1,5 +1,5 @@
 import { providerInfo } from "../providers.js";
-import { type ConnectionState, type ConnectionStatus, type Account } from "../types.js";
+import { providerOf, type ConnectionState, type ConnectionStatus, type Account } from "../types.js";
 import { quotaFromAgyUsage } from "./quota.js";
 import { AGENT_NOT_FOUND, AGY_NOT_FOUND, AGY_NOT_LOGGED_IN, CLAUDE_NOT_FOUND, childEnv } from "../accounts/env.js";
 import { cursorProbeEnv } from "./cursor-usage.js";
@@ -32,6 +32,7 @@ export async function checkAccount(account: Account, deps: CheckDeps): Promise<C
   const { cli } = providerInfo(account);
   if (cli === "agy") return checkAgy(account, deps);
   if (cli === "agent") return checkCursor(account, deps);
+  if (cli === "none") return status("not-installed", `Unknown provider "${providerOf(account)}"`);
   const claude = deps.which("claude");
   if (!claude) return status("not-installed", CLAUDE_NOT_FOUND);
   const env = childEnv(process.env, account);
