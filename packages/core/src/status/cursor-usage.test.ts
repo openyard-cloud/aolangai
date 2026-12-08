@@ -4,7 +4,9 @@ import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Account } from "../types.js";
 import { installFakeClaude, type FakeClaude } from "../testing/fake-claude.js";
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { checkAccount } from "./connection.js";
 import { createCursorUsageFetcher, type CursorUsageTiming } from "./cursor-usage.js";
 import { quotaFromCursorUsage } from "./quota.js";
@@ -33,7 +35,8 @@ afterEach(async () => {
   for (const k of Object.keys(process.env)) if (!(k in savedEnv)) delete process.env[k];
   Object.assign(process.env, savedEnv);
   // The fake is closed after the ask settled and logs every key: let it go before its folder does.
-  if (fs.existsSync(logFile)) await until(() => !alive(readLog().pid), 5000);
+  // A fake that outlives this is a failure: every exit path must end agent.
+  if (fs.existsSync(logFile)) expect(await until(() => !alive(readLog().pid), 5000)).toBe(true);
   fs.rmSync(work, { recursive: true, force: true });
 });
 
@@ -96,6 +99,12 @@ describe("createCursorUsageFetcher", () => {
     expect(await until(() => !alive(log.pid), 3000)).toBe(true);
   });
 
+  it("a start screen that merely mentions 'not logged in' (a tip) is no login prompt: the panel is read", async () => {
+    screen({ start: START.replace("Tip: Cursor CLI is now Grok Build!", "Tip: if you are not logged in, run agent login."), panel: PANEL });
+    const text = (await fetcher()(account, new AbortController().signal)) as string;
+    expect(quotaFromCursorUsage(text)!.models![0]).toMatchObject({ name: "Included", usedPct: 1 });
+  });
+
   it("no panel before the limit: rejects with 'Could not read Cursor usage' and the agent is gone, even one that ignores Ctrl-C and hang-ups", async () => {
     screen({ start: START, stuck: true });
     const started = Date.now();
@@ -109,6 +118,8 @@ describe("createCursorUsageFetcher", () => {
   it("a panel in other words: rejects with 'Could not read Cursor usage'", async () => {
     screen({ start: START, panel: "\r\n Usage • Pro\r\n Included: one percent, 4% used of something\r\n On-Demand: maybe\r\n" });
     await expect(fetcher()(account, new AbortController().signal)).rejects.toThrow(/^Could not read Cursor usage$/);
+    const { pid } = readLog();
+    expect(await until(() => !alive(pid), 4000)).toBe(true);
   });
 
   it("agent ending before the panel (here: it cannot be started): rejects with 'Could not read Cursor usage'", async () => {
@@ -126,6 +137,23 @@ describe("createCursorUsageFetcher", () => {
     const { pid } = readLog();
     expect(await until(() => !alive(pid), 4000)).toBe(true);
   });
+
+  it.each([
+    ["a read", { start: START, panel: PANEL }, "read"],
+    ["a refusal (stuck agent at the limit)", { start: START, stuck: true }, "rejected: Could not read Cursor usage"],
+  ] as const)("a host that exits as soon as %s settles leaves no agent and no script behind", (_n, scr, outcome) => {
+    screen(scr);
+    const tsx = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
+    const child = path.join(path.dirname(fileURLToPath(import.meta.url)), "../testing/cursor-usage-child.ts");
+    const r = spawnSync(process.execPath, ["--import", tsx, "--no-warnings", child, fake.agentPath, path.join(work, "cursor-probe")], { encoding: "utf8", timeout: 20_000 });
+    expect(r.stdout.trim()).toBe(outcome);
+    const { pid } = readLog();
+    const scripts = spawnSync("pgrep", ["-f", `script -q /dev/null /bin/sh -c .*${fake.agentPath}`], { encoding: "utf8" }).stdout.trim();
+    return until(() => !alive(pid), 3000).then((gone) => {
+      expect(gone).toBe(true);
+      expect(scripts).toBe("");
+    });
+  }, 30_000);
 
   it("an aborted signal never starts anything", async () => {
     const ac = new AbortController();

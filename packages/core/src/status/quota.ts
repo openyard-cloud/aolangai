@@ -116,7 +116,8 @@ const DAY_MS = 24 * 60 * 60_000;
 
 /**
  * Local midnight of the next `<Mon> <day>` after `now`. On the day itself the reset is due some time today, so the
- * answer is the end of today rather than a year later. Undefined for a month or day that does not exist.
+ * answer is the end of today rather than a year later. A day that does not exist this year (Feb 29) is taken next
+ * year when it exists then. Undefined otherwise.
  */
 function nextLocalDate(mon: string, day: number, now: number): number | undefined {
   const mo = MONTHS.indexOf(mon.toLowerCase());
@@ -127,8 +128,7 @@ function nextLocalDate(mon: string, day: number, now: number): number | undefine
   };
   const year = new Date(now).getFullYear();
   const t = at(year);
-  if (t === undefined) return undefined;
-  if (t > now) return t;
+  if (t === undefined || t > now) return t ?? at(year + 1);
   if (now - t < DAY_MS) return new Date(year, mo, day + 1).getTime();
   return at(year + 1);
 }
@@ -163,6 +163,7 @@ export function quotaFromCursorUsage(text: unknown, now: number = Date.now()): (
   }
   return out;
 }
+
 const RESETS = /resets (?:([A-Za-z]{3}) (\d{1,2}) at )?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?: \(([^)]+)\))?/i;
 
 /** Offset (ms) of `timeZone` from UTC at instant `t`; throws RangeError for an unknown zone. */

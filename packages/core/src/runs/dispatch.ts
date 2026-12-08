@@ -160,6 +160,9 @@ async function refreshCandidates(deps: DispatchDeps, fetch: UsageFetch, req: Dis
     if (req.account !== undefined) {
       const named = sameName(accounts, req.account);
       accounts = named.length === 1 ? named : []; // an unknown or ambiguous name is refused later, in order
+    } else {
+      // An unnamed run can never take a named-only account (Cursor, Gemini): asking it would only cost time.
+      accounts = accounts.filter((a) => !providerInfo(a).namedOnly);
     }
     const eligible = accounts.filter(
       // An account without a plan is still asked: numbers coming back is how a paid plan is noticed. One whose CLI is not installed is not.

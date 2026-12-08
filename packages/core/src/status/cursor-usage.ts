@@ -12,9 +12,10 @@ const COULD_NOT_READ = "Could not read Cursor usage";
 /** After SIGTERM, how long before the groups get SIGKILL. */
 const KILL_GRACE_MS = 1_000;
 const OUTPUT_CAP = 2_000_000;
-/** What agent draws when it has no login; any key then opens the browser, so nothing is typed after it. */
-const LOGIN_WANTED = /press any key to log ?in|not logged in/i;
-/** After /usage was typed the slash menu lists skills in their own words: only agent's login prompt counts then. */
+/**
+ * What agent draws when it has no login; any key then opens the browser, so nothing is typed after it. Only this
+ * prompt counts: the start screen's tips and the slash menu's skill descriptions are free text.
+ */
 const LOGIN_PROMPT = /press any key to log ?in/i;
 /** The marker the shell prints (an OSC, invisible) with its pid, which becomes agent's pid, session and group. */
 const PID_MARK = /\x1b\]9999;aolangai-pid=(\d+)\x07/;
@@ -119,6 +120,10 @@ export function createCursorUsageFetcher(o: CursorUsageFetcherOptions): UsageFet
           }
         }
       };
+      // The answer comes before agent is closed: a host that exits right after it (the CLI after a refusal) takes both
+      // groups with it. Removed once the close sequence has ended in SIGKILL.
+      const onHostExit = () => killGroups("SIGKILL");
+      process.once("exit", onHostExit);
       // Settles once; then closes agent: politely after a read (Esc, Ctrl-C twice), else (no login, abort) at once.
       const finish = (result: { text: string } | Error, polite: boolean) => {
         if (settled) return;
@@ -128,16 +133,21 @@ export function createCursorUsageFetcher(o: CursorUsageFetcherOptions): UsageFet
         signal.removeEventListener("abort", onAbort);
         if (result instanceof Error) reject(result);
         else resolve(result.text);
+        // The close timers do not keep the host alive: if it ends first, onHostExit kills both groups.
+        const after = (ms: number, f: () => void) => setTimeout(f, ms).unref();
         const kill = () => {
           child.stdin.end(); // lets `cat` go
           killGroups("SIGTERM");
-          setTimeout(() => killGroups("SIGKILL"), KILL_GRACE_MS);
+          after(KILL_GRACE_MS, () => {
+            killGroups("SIGKILL");
+            process.removeListener("exit", onHostExit);
+          });
         };
         if (!polite) return kill();
         type("\x1b");
-        setTimeout(() => type("\x03"), t.exitGapMs);
-        setTimeout(() => type("\x03"), 2 * t.exitGapMs);
-        setTimeout(kill, 3 * t.exitGapMs + KILL_GRACE_MS);
+        after(t.exitGapMs, () => type("\x03"));
+        after(2 * t.exitGapMs, () => type("\x03"));
+        after(3 * t.exitGapMs + KILL_GRACE_MS, kill);
       };
       const onAbort = () => finish(cancelled(), false);
 
@@ -164,7 +174,7 @@ export function createCursorUsageFetcher(o: CursorUsageFetcherOptions): UsageFet
         }
         if (typedAt === undefined) {
           const drawn = screenText(raw);
-          if (LOGIN_WANTED.test(drawn)) return finish(new Error(AGENT_NOT_LOGGED_IN), false);
+          if (LOGIN_PROMPT.test(drawn)) return finish(new Error(AGENT_NOT_LOGGED_IN), false);
           // Quiet counts only once agent drew something: keys typed before it switched the terminal to raw mode
           // would be changed by the terminal (Enter becomes a line feed).
           if (drawn.trim()) restartQuiet(t.quietMs, typeUsage);

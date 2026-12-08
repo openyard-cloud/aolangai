@@ -320,6 +320,19 @@ describe("run", () => {
     expect(repos.status.get("u")?.pollErrorAt).toBeUndefined();
   });
 
+  it("an unnamed run never asks a Cursor account for usage, however old its numbers", async () => {
+    account("u", { name: "Cursor", provider: "cursor" });
+    repos.status.set({ accountId: "u", models: [{ name: "Included", usedPct: 1 }], quotaAt: Date.now() - 60 * 60_000 });
+    const marker = path.join(work, "asking");
+    delete env.AOLANGAI_NO_QUOTA_REFRESH;
+    env.AOLANGAI_TEST_QUOTA_HANG = marker; // any ask that is made touches the marker, and never answers
+    const r = await cli(["run", "x"]);
+    expect(r.code).toBe(0);
+    expect(repos.runs.get(1)?.accountId).toBe("a");
+    expect(fs.existsSync(marker)).toBe(false);
+    expect(fs.existsSync(path.join(work, "agent-log.json"))).toBe(false);
+  });
+
   it("a Cursor account is never a failover target: exit 3 and the reasons say it runs only when named", async () => {
     account("u", { name: "Cursor", provider: "cursor" });
     script(LIMIT);

@@ -13,8 +13,8 @@ export interface CheckDeps {
   limitMs?: number;
 }
 
-/** How long agy has to answer a connection check. */
-export const AGY_CHECK_LIMIT_MS = 15_000;
+/** How long agy (its quota) or agent (`agent status`) has to answer a connection check. */
+export const CHECK_LIMIT_MS = 15_000;
 
 const status = (state: ConnectionState, detail?: string): ConnectionStatus => ({ state, ...(detail ? { detail } : {}), checkedAt: Date.now() });
 
@@ -50,7 +50,7 @@ export async function checkAccount(account: Account, deps: CheckDeps): Promise<C
 async function checkAgy(account: Account, deps: CheckDeps): Promise<ConnectionStatus> {
   if (!deps.which("agy")) return status("not-installed", AGY_NOT_FOUND);
   if (!deps.agyUsage) return status("error", "The agy quota check is not available");
-  const limitMs = deps.limitMs ?? AGY_CHECK_LIMIT_MS;
+  const limitMs = deps.limitMs ?? CHECK_LIMIT_MS;
   const ac = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const TIMEOUT = Symbol("timeout");
@@ -80,7 +80,7 @@ async function checkAgy(account: Account, deps: CheckDeps): Promise<ConnectionSt
 async function checkCursor(account: Account, deps: CheckDeps): Promise<ConnectionStatus> {
   const agent = deps.which("agent");
   if (!agent) return status("not-installed", AGENT_NOT_FOUND);
-  const limitMs = deps.limitMs ?? AGY_CHECK_LIMIT_MS;
+  const limitMs = deps.limitMs ?? CHECK_LIMIT_MS;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const TIMEOUT = Symbol("timeout");
   try {

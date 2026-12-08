@@ -217,6 +217,13 @@ describe("quotaFromCursorUsage", () => {
     expect(snap.models).toEqual([{ name: "Included", usedPct: 12.5, resetsAt: new Date(2026, 2, 15).getTime() }]);
   });
 
+  test("Feb 29 that does not exist this year is taken next year, when it exists then", () => {
+    const dec2027 = new Date(2027, 11, 10).getTime();
+    expect(quotaFromCursorUsage("Resets Feb 29\nIncluded 3% used", dec2027)!.models![0]!.resetsAt).toBe(new Date(2028, 1, 29).getTime());
+    // 2026 and 2027 both lack it: no date rather than a wrong one
+    expect(quotaFromCursorUsage("Resets Feb 29\nIncluded 3% used", NOW)!.models![0]!.resetsAt).toBeUndefined();
+  });
+
   test("a panel drawn twice is read from its last drawing", () => {
     const twice = TXT + "\n" + TXT.replace("Included        1% used", "Included        7% used");
     expect(quotaFromCursorUsage(twice, NOW)!.models![0]!.usedPct).toBe(7);

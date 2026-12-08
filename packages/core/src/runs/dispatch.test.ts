@@ -279,6 +279,22 @@ describe("dispatch: Cursor accounts", () => {
     expect(fs.existsSync(agentLogFile)).toBe(false);
   });
 
+  it("an unnamed run asks only the accounts it can choose: never a named-only (Cursor, Gemini) account", async () => {
+    addAccount("a");
+    cursor();
+    addAccount("g", { name: "Gemini", provider: "antigravity" });
+    usage = { a: 10, c: 1, g: 1 };
+    const run = await dispatch(deps(), req());
+    expect(run).toMatchObject({ status: "done", accountId: "a" });
+    expect(asked).toEqual(["a"]);
+    expect(repos.status.get("c")).toBeUndefined();
+    expect(repos.status.get("g")).toBeUndefined();
+    // named, the same account is asked
+    agentScript({ lines: [cursorInit("s1"), cursorDone("s1")] });
+    await dispatch(deps(), req({ account: "Cursor" }));
+    expect(asked).toEqual(["a", "c"]);
+  });
+
   it("without the agent command the named run is refused as not-installed", async () => {
     cursor();
     agentScript({ lines: [cursorInit("s1"), cursorDone("s1")] });
