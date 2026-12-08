@@ -115,6 +115,15 @@ describe("createCursorUsageFetcher", () => {
     expect(await until(() => !alive(pid), 4000)).toBe(true);
   });
 
+  it("a panel with `% used` but no On-Demand line is read at the limit, with the on-demand setting unknown", async () => {
+    screen({ start: START, panel: "\r\n Usage • Pro\r\n Included        2% used\r\n" });
+    const text = (await fetcher({ ...FAST, limitMs: 1500 })(account, new AbortController().signal)) as string;
+    expect(quotaFromCursorUsage(text)).toMatchObject({ models: [{ name: "Included", usedPct: 2 }] });
+    expect(quotaFromCursorUsage(text)!.onDemand).toBeUndefined();
+    const { pid } = readLog();
+    expect(await until(() => !alive(pid), 4000)).toBe(true);
+  });
+
   it("a panel in other words: rejects with 'Could not read Cursor usage'", async () => {
     screen({ start: START, panel: "\r\n Usage • Pro\r\n Included: one percent, 4% used of something\r\n On-Demand: maybe\r\n" });
     await expect(fetcher()(account, new AbortController().signal)).rejects.toThrow(/^Could not read Cursor usage$/);

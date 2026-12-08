@@ -197,7 +197,8 @@ export function createCursorUsageFetcher(o: CursorUsageFetcherOptions): UsageFet
         finish(new Error(COULD_NOT_READ), false);
       });
       later(t.typeByMs, typeUsage);
-      later(t.limitMs, () => finish(new Error(COULD_NOT_READ), false));
+      // At the limit a panel that shows `% used` but never got its On-Demand line is still tried; `read` rejects when it is not one.
+      later(t.limitMs, () => (typedAt !== undefined && screenText(raw.slice(typedAt)).includes("% used") ? read() : finish(new Error(COULD_NOT_READ), false)));
       signal.addEventListener("abort", onAbort, { once: true });
     });
 }
