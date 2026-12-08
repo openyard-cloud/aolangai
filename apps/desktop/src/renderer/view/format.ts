@@ -1,6 +1,6 @@
 // Display-only helpers for the renderer. Nothing here may drive a decision (approval, routing): it only shapes text.
 import type { Provider } from "@aolangai/core";
-import { PROVIDERS } from "./provider.js";
+import { cliName } from "./provider.js";
 
 /**
  * The human-readable part of an error that crossed IPC: Electron wraps what the main process threw as
@@ -80,6 +80,6 @@ const CONNECTION_LABEL = {
 } as const;
 /** The connection state of an account in words; `detail` (an error text) is appended when there is one. An account of another provider names its own CLI (agy, agent), not Claude Code. */
 export function connectionLabel(c: { state: keyof typeof CONNECTION_LABEL; detail?: string }, provider: Provider = "claude"): string {
-  const label = provider !== "claude" && c.state === "not-installed" ? `${PROVIDERS[provider].cli} not installed` : CONNECTION_LABEL[c.state];
+  const label = provider !== "claude" && c.state === "not-installed" ? `${cliName(provider)} not installed` : CONNECTION_LABEL[c.state];
   return c.detail ? `${label}: ${c.detail}` : label;
 }

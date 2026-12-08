@@ -79,7 +79,7 @@ export function accountFromDraft(d: AccountDraft, existing: Account | undefined)
 }
 
 /** The Provider select: the value stored on the account and the name the owner sees. */
-export const PROVIDER_OPTIONS: [Provider, string][] = (["claude", "antigravity"] as const).map((p) => [p, PROVIDERS[p].label]);
+export const PROVIDER_OPTIONS: [Provider, string][] = (["claude", "antigravity", "cursor"] as const).map((p) => [p, PROVIDERS[p].label]);
 
 const PERMISSION_MODES: [string, string][] = [
   ["", "app default (acceptEdits)"],

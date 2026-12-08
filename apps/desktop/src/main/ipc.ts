@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  AGENT_NOT_FOUND,
   AGY_NOT_FOUND,
   CLAUDE_NOT_FOUND,
   checkAccount,
@@ -34,7 +35,7 @@ import {
 import { API_METHODS, AUTO_CONFIG_DIR, DESKTOP_KIND, TERMINAL_KIND, isTtyName, type AppApi, type AppInstallStatus, type AppNotice, type AppState, type OpenSession, type SkillPlace } from "../shared/api.js";
 import { validateLimits } from "../shared/limits.js";
 import { cleanAccount, normalizeConfigDir } from "./accounts.js";
-import { agyLoginOsascriptArgs, agyResumeOsascriptArgs, agyStartOsascriptArgs, focusTerminalOsascriptArgs, loginOsascriptArgs, resumeOsascriptArgs, startOsascriptArgs } from "./login.js";
+import { agentLoginOsascriptArgs, agentResumeOsascriptArgs, agentStartOsascriptArgs, agyLoginOsascriptArgs, agyResumeOsascriptArgs, agyStartOsascriptArgs, focusTerminalOsascriptArgs, loginOsascriptArgs, resumeOsascriptArgs, startOsascriptArgs } from "./login.js";
 
 /** The part of a child process the retry needs; a real ChildProcess fits. */
 export interface SpawnedChild {
@@ -110,8 +111,7 @@ const CLI_NOT_BUILT = "The aolangai command is not built (packages/cli/dist)";
 const STDERR_KEEP = 4_096;
 const NOTICE_REASON_CAP = 160;
 const CLI_PREFIX = "[aolangai] ";
-/** Cursor can be saved as an account; running and logging in to it come with its later tasks. */
-const CURSOR_NOT_YET = "Cursor is not supported yet";
+const CURSOR_NO_SETTINGS = "Cursor has no settings file yet: run agent once";
 const SESSION_BUSY = "This session has a run in progress, wait until it finishes, then open it";
 
 /** Why the CLI did not run: its last `[aolangai] ` line without the prefix, else how it ended. */
@@ -277,6 +277,11 @@ export function createApi(deps: ApiDeps): MainApi {
     if (!agy) throw new Error(AGY_NOT_FOUND);
     return agy;
   };
+  const agentOrThrow = () => {
+    const agent = deps.which("agent");
+    if (!agent) throw new Error(AGENT_NOT_FOUND);
+    return agent;
+  };
   const profilesRoot = path.join(deps.userData, "profiles");
   /** Only the folders the app made for itself are created; any other Claude config dir is never touched. */
   const ensureProfileDir = (account: Account) => {
@@ -391,7 +396,7 @@ export function createApi(deps: ApiDeps): MainApi {
     async loginAccount(id) {
       const account = accountOrThrow(id);
       const { cli } = providerInfo(account);
-      if (cli === "agent") throw new Error(CURSOR_NOT_YET);
+      if (cli === "agent") return void (await deps.runOsascript(agentLoginOsascriptArgs(agentOrThrow())));
       if (cli === "agy") {
         const agy = agyOrThrow();
         const folder = path.join(deps.userData, "agy-login");
@@ -407,9 +412,7 @@ export function createApi(deps: ApiDeps): MainApi {
     async openAccountTerminal(id) {
       const account = accountOrThrow(id);
       const { cli } = providerInfo(account);
-      if (cli === "agent") throw new Error(CURSOR_NOT_YET);
-      const agy = cli === "agy";
-      const exe = agy ? agyOrThrow() : claudeOrThrow();
+      const exe = cli === "agent" ? agentOrThrow() : cli === "agy" ? agyOrThrow() : claudeOrThrow();
       const lastCwd = repos.runs.recent(STATE_RUNS).find((r) => r.accountId === id)?.cwd;
       const firstAllowed = account.allowedDirs[0] === undefined ? undefined : expandHome(account.allowedDirs[0]);
       const start = [lastCwd, firstAllowed].find((d): d is string => d !== undefined && isDir(d)) ?? os.homedir();
@@ -419,7 +422,7 @@ export function createApi(deps: ApiDeps): MainApi {
       if (!folderAllowed(account, chosen)) throw new Error(`Account ${account.name} may only work in: ${account.allowedDirs.join(", ")}`);
       ensureProfileDir(account);
       autoInstall(); // the config dir may exist only now; never throws, so it cannot stop Terminal from opening
-      await deps.runOsascript(agy ? agyStartOsascriptArgs(exe, chosen) : startOsascriptArgs(account.configDir, exe, chosen));
+      await deps.runOsascript(cli === "agent" ? agentStartOsascriptArgs(exe, chosen) : cli === "agy" ? agyStartOsascriptArgs(exe, chosen) : startOsascriptArgs(account.configDir, exe, chosen));
       try {
         repos.settings.addRecentDir(id, chosen); // only after Terminal really opened
       } catch {
@@ -430,7 +433,14 @@ export function createApi(deps: ApiDeps): MainApi {
     async openAccountSettings(id) {
       const account = accountOrThrow(id);
       const { cli } = providerInfo(account);
-      if (cli === "agent") throw new Error(CURSOR_NOT_YET);
+      if (cli === "agent") {
+        // Cursor's settings (permissions.allow lives here) belong to agent: opened only when they exist, never created.
+        const file = path.join(os.homedir(), ".cursor", "cli-config.json");
+        if (!isFile(file)) throw new Error(CURSOR_NO_SETTINGS);
+        const error = await deps.openPath(file);
+        if (error) throw new Error(error);
+        return;
+      }
       if (cli === "agy") {
         // agy's settings (permissions.allow lives here) may not exist yet: make the folder and a file containing `{}` so an editor can open it, never touching an existing one.
         const agyDir = path.join(os.homedir(), ".gemini", "antigravity-cli");
@@ -536,11 +546,12 @@ export function createApi(deps: ApiDeps): MainApi {
       if (run.status === "running" || repos.runs.running().some((r) => r.sessionId === run.sessionId)) throw new Error(SESSION_BUSY);
       const account = accountOrThrow(run.accountId);
       const { cli } = providerInfo(account);
-      if (cli === "agent") throw new Error(CURSOR_NOT_YET);
       await deps.runOsascript(
-        cli === "agy"
-          ? agyResumeOsascriptArgs(agyOrThrow(), run.cwd, run.sessionId)
-          : resumeOsascriptArgs(account.configDir, claudeOrThrow(), run.cwd, run.sessionId),
+        cli === "agent"
+          ? agentResumeOsascriptArgs(agentOrThrow(), run.cwd, run.sessionId)
+          : cli === "agy"
+            ? agyResumeOsascriptArgs(agyOrThrow(), run.cwd, run.sessionId)
+            : resumeOsascriptArgs(account.configDir, claudeOrThrow(), run.cwd, run.sessionId),
       );
     },
 

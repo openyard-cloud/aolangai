@@ -1,5 +1,5 @@
 import type { Account, Run } from "@aolangai/core";
-import { providerInfo } from "../view/provider.js";
+import { cliName as cliNameOf, providerInfo, providerOf } from "../view/provider.js";
 import { reserveWarning, type Lane } from "../view/runs.js";
 import { AccountQuota } from "./AccountQuota.js";
 import { summarize } from "../view/sessions.js";
@@ -31,7 +31,7 @@ export function AccountLane({ lane, now, steps, callerLabel, onToggleAccepting, 
   const reserve = reserveWarning(account, status);
   const dirs = account.allowedDirs.join(", ");
   const info = providerInfo(account);
-  const cliName = info.cli === "claude" ? "Claude Code" : info.cli;
+  const cliName = cliNameOf(providerOf(account));
   return (
     <section className={`lane${account.accepting ? "" : " watch-only"}`}>
       <header className="lane-head">
@@ -52,6 +52,7 @@ export function AccountLane({ lane, now, steps, callerLabel, onToggleAccepting, 
       <div className="lane-notes">
         {dirs !== "" && <div className="lane-note" title={dirs}>Allowed folders: {dirs}</div>}
         {reserve && <div className="lane-note warn">{reserve}</div>}
+        {providerOf(account) === "cursor" && status?.onDemand === true && <div className="lane-note warn">On-demand billing is on</div>}
         {conn?.state === "not-logged-in" && (
           <div className="lane-note warn">
             Not logged in <button className="small" onClick={() => onLogin(account.id)}>Log in</button>

@@ -78,9 +78,9 @@ export interface AppApi {
   deleteAccount(id: string): Promise<void>;
   checkAccount(id: string): Promise<ConnectionStatus>;
   loginAccount(id: string): Promise<void>;
-  /** Asks for a folder, then opens Terminal there on an interactive Claude Code session (agy for a Gemini account) under this account. */
+  /** Asks for a folder, then opens Terminal there on an interactive Claude Code session (agy for a Gemini account, agent for a Cursor one) under this account. */
   openAccountTerminal(id: string): Promise<void>;
-  /** Opens <configDir>/settings.json in the default editor; for a Gemini account ~/.gemini/antigravity-cli/settings.json (made as {} when missing). */
+  /** Opens <configDir>/settings.json in the default editor; for a Gemini account ~/.gemini/antigravity-cli/settings.json (made as {} when missing), for a Cursor account ~/.cursor/cli-config.json (never made). */
   openAccountSettings(id: string): Promise<void>;
   runEvents(runId: number): Promise<RunEvent[]>;
   stopRun(id: number): Promise<void>;

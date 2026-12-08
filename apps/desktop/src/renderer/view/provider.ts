@@ -41,3 +41,6 @@ export const PROVIDERS: Record<Provider, ProviderInfo> = {
 };
 
 export const providerInfo = (a: Pick<Account, "provider">): ProviderInfo => PROVIDERS[providerOf(a)];
+
+/** What the owner calls the program behind a provider: "Claude Code", or the command itself (`agy`, `agent`). */
+export const cliName = (provider: Provider): string => (PROVIDERS[provider].cli === "claude" ? "Claude Code" : PROVIDERS[provider].cli);

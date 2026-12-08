@@ -3,10 +3,10 @@ import { spawn as nodeSpawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { AGY_NOT_FOUND, CLAUDE_NOT_FOUND, createRepos, openDb, processStart, LOST_DISPATCHER, DEFAULT_LIMITS, shimText, type Account, type CliRuntime, type Repos, type Run } from "@aolangai/core";
+import { AGENT_NOT_FOUND, AGY_NOT_FOUND, CLAUDE_NOT_FOUND, createRepos, openDb, processStart, LOST_DISPATCHER, DEFAULT_LIMITS, shimText, type Account, type CliRuntime, type Repos, type Run } from "@aolangai/core";
 import { DESKTOP_KIND, OTHER_KIND, type AppState, type OpenSession } from "../shared/api.js";
 import { createApi, dispatch, type ApiDeps, type SpawnedChild } from "./ipc.js";
-import { agyLoginOsascriptArgs, agyResumeOsascriptArgs, agyStartOsascriptArgs, focusTerminalOsascriptArgs, startOsascriptArgs } from "./login.js";
+import { agentLoginOsascriptArgs, agentResumeOsascriptArgs, agentStartOsascriptArgs, agyLoginOsascriptArgs, agyResumeOsascriptArgs, agyStartOsascriptArgs, focusTerminalOsascriptArgs, startOsascriptArgs } from "./login.js";
 
 const dirs: string[] = [];
 const dbs: Repos["db"][] = [];
@@ -1884,4 +1884,80 @@ test("install does not list a Gemini account among the per-account skill places 
   const st = await s.api.install();
   expect(st.accounts.map((p) => p.accountId)).toEqual([b.id]);
   expect((await s.api.getState()).install.accounts.map((p) => p.accountId)).toEqual([b.id]);
+});
+
+// ---- Cursor accounts
+
+const AGENT = "/usr/local/bin/agent";
+const newCursor = (o: Partial<Omit<Account, "id">> = {}): Omit<Account, "id"> => newAccount({ name: "Cursor", provider: "cursor", ...o });
+
+test("saveAccount of a Cursor account keeps the provider, drops a config dir; a second one is refused", async () => {
+  const s = setup();
+  const saved = await s.api.saveAccount(newCursor({ configDir: "/tmp/ignored" }));
+  expect(saved).toMatchObject({ provider: "cursor", accepting: false });
+  expect(saved.configDir).toBeUndefined();
+  await expect(s.api.saveAccount(newCursor({ name: "Cursor 2" }))).rejects.toThrow("Only one Cursor account is supported");
+  expect((await s.api.saveAccount({ ...saved, accepting: true })).provider).toBe("cursor");
+});
+
+test("loginAccount on a Cursor account opens Terminal on `agent login`; claude is not needed", async () => {
+  const s = setup({ claude: null });
+  s.found.agent = AGENT;
+  const c = await s.api.saveAccount(newCursor());
+  await s.api.loginAccount(c.id);
+  expect(s.osascripts).toEqual([agentLoginOsascriptArgs(AGENT)]);
+  expect(s.osascripts[0]![1]).toContain(`'${AGENT}' login`);
+  s.found.agent = null;
+  await expect(s.api.loginAccount(c.id)).rejects.toThrow(AGENT_NOT_FOUND);
+});
+
+test("openAccountTerminal on a Cursor account runs cd <dir> && agent, records the folder, creates no profile folder", async () => {
+  const s = setup({ claude: null });
+  s.found.agent = AGENT;
+  const c = await s.api.saveAccount(newCursor());
+  const dir = path.join(s.root, "work");
+  fs.mkdirSync(dir);
+  s.picker.choice = dir;
+  await s.api.openAccountTerminal(c.id);
+  expect(s.osascripts).toEqual([agentStartOsascriptArgs(AGENT, dir)]);
+  expect(s.osascripts[0]![1]).toContain(`cd '${dir}' && '${AGENT}'`);
+  expect(s.repos.settings.getRecentDirs(c.id)).toEqual([dir]);
+  expect(fs.existsSync(path.join(s.deps.userData, "profiles"))).toBe(false);
+  s.found.agent = null;
+  await expect(s.api.openAccountTerminal(c.id)).rejects.toThrow(AGENT_NOT_FOUND);
+});
+
+test("openInTerminal on a Cursor run opens agent --resume with the run's cwd", async () => {
+  const s = setup({ claude: null });
+  s.found.agent = AGENT;
+  const c = await s.api.saveAccount(newCursor());
+  const r = insertRun(s.repos, { accountId: c.id, sessionId: "sess-7", cwd: "/work/my project" });
+  await s.api.openInTerminal(r.id);
+  expect(s.osascripts).toEqual([agentResumeOsascriptArgs(AGENT, "/work/my project", "sess-7")]);
+  expect(s.osascripts[0]![1]).toContain(`cd '/work/my project' && '${AGENT}' --resume 'sess-7'`);
+  s.found.agent = null;
+  await expect(s.api.openInTerminal(r.id)).rejects.toThrow(AGENT_NOT_FOUND);
+});
+
+test("openAccountSettings on a Cursor account opens ~/.cursor/cli-config.json only when it exists, never creating it", async () => {
+  const s = setup();
+  const home = path.join(s.root, "home-dir");
+  fs.mkdirSync(home);
+  const spy = vi.spyOn(os, "homedir").mockReturnValue(home);
+  try {
+    const c = await s.api.saveAccount(newCursor());
+    const file = path.join(home, ".cursor", "cli-config.json");
+    await expect(s.api.openAccountSettings(c.id)).rejects.toThrow("Cursor has no settings file yet: run agent once");
+    expect(fs.existsSync(path.join(home, ".cursor"))).toBe(false);
+    expect(s.opened).toEqual([]);
+    fs.mkdirSync(path.dirname(file));
+    fs.writeFileSync(file, '{"permissions":{"allow":[]}}');
+    await s.api.openAccountSettings(c.id);
+    expect(s.opened).toEqual([file]);
+    expect(fs.readFileSync(file, "utf8")).toBe('{"permissions":{"allow":[]}}');
+    s.deps.openPath = async () => "No application knows how to open it";
+    await expect(createApi(s.deps).openAccountSettings(c.id)).rejects.toThrow("No application knows how to open it");
+  } finally {
+    spy.mockRestore();
+  }
 });

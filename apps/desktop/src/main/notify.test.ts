@@ -71,6 +71,11 @@ test("a Gemini account crossing its reserve is not announced: the reserve does n
   expect(noticesFor(state({ accounts: [gem], statuses: [status(80)] }), state({ accounts: [gem], statuses: [status(95)] }))).toEqual([]);
 });
 
+test("a Cursor account crossing its reserve is not announced either", () => {
+  const cur = account({ provider: "cursor" });
+  expect(noticesFor(state({ accounts: [cur], statuses: [status(80)] }), state({ accounts: [cur], statuses: [status(95)] }))).toEqual([]);
+});
+
 test("exactly reservePct counts as crossing; already above the reserve is not announced again", () => {
   expect(noticesFor(state({ statuses: [status(89)] }), state({ statuses: [status(90)] }))).toHaveLength(1);
   expect(noticesFor(state({ statuses: [status(90)] }), state({ statuses: [status(95)] }))).toEqual([]);
@@ -194,4 +199,9 @@ test("trayQuotaLines: a line break or tab in a name becomes a space, one line pe
   const [line, ...rest] = trayQuotaLines(s, NOW);
   expect(rest).toEqual([]);
   expect(line).toBe("Two lines tab more  5h 5%");
+});
+
+test("trayQuotaLines: a Cursor account shows its Included, Auto and API rows", () => {
+  const s = quotaState([{ accountId: "a1", models: [{ name: "Included", usedPct: 41.2 }, { name: "Auto", usedPct: 12 }, { name: "API", usedPct: 3 }] }]);
+  expect(trayQuotaLines(s, NOW)).toEqual(["Personal  Included 41% · Auto 12% · API 3%"]);
 });

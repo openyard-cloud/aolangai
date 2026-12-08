@@ -1,12 +1,14 @@
 import { useState } from "react";
-import type { Account } from "@aolangai/core";
+import type { Account, Provider } from "@aolangai/core";
 import { PROVIDER_OPTIONS, accountFromDraft, draftFromAccount, emptyDraft, permissionOptions, type AccountDraft, type DraftKey } from "../../forms/account.js";
 import { errorText } from "../../view/format.js";
 import { PROVIDERS } from "../../view/provider.js";
 import { api } from "../../state/store.js";
 
+const NONE: ReadonlySet<Provider> = new Set();
+
 /** Add or edit one account. The main process checks again and its message is shown under the form. */
-export function AccountForm({ existing, geminiExists = false, cursorExists = false, onDone }: { existing?: Account; /** A Gemini account is already saved: only one is supported, so a new one cannot be Gemini. */ geminiExists?: boolean; /** Same for Cursor. */ cursorExists?: boolean; onDone(saved: boolean): void }) {
+export function AccountForm({ existing, taken = NONE, onDone }: { existing?: Account; /** Providers that already have an account: a provider without a Claude config dir supports only one, so a new account cannot take them. */ taken?: ReadonlySet<Provider>; onDone(saved: boolean): void }) {
   const [draft, setDraft] = useState<AccountDraft>(() => (existing ? draftFromAccount(existing) : emptyDraft()));
   const [errors, setErrors] = useState<Partial<Record<DraftKey, string>>>({});
   const [failure, setFailure] = useState<string>();
@@ -15,7 +17,7 @@ export function AccountForm({ existing, geminiExists = false, cursorExists = fal
   // Claude's modes and agy's do not overlap, so a new provider starts from the default mode.
   const setProvider = (provider: AccountDraft["provider"]) => setDraft((d) => ({ ...d, provider, permissionMode: "" }));
   const info = PROVIDERS[draft.provider];
-  const taken = (p: AccountDraft["provider"]) => !existing && ((p === "antigravity" && geminiExists) || (p === "cursor" && cursorExists));
+  const isTaken = (p: Provider) => !existing && PROVIDERS[p].claudeConfigDir === false && taken.has(p);
   const err = (k: DraftKey) => errors[k] && <span className="field-error">{errors[k]}</span>;
 
   const submit = async () => {
@@ -38,10 +40,10 @@ export function AccountForm({ existing, geminiExists = false, cursorExists = fal
       <h3>{existing ? `Edit account ${existing.name}` : "Add account"}</h3>
       <label>Provider
         <select value={draft.provider} disabled={existing !== undefined} onChange={(e) => setProvider(e.target.value as AccountDraft["provider"])}>
-          {PROVIDER_OPTIONS.map(([v, label]) => <option key={v} value={v} disabled={taken(v)}>{label}</option>)}
+          {PROVIDER_OPTIONS.map(([v, label]) => <option key={v} value={v} disabled={isTaken(v)}>{label}</option>)}
         </select>
       </label>
-      {PROVIDER_OPTIONS.filter(([v]) => taken(v)).map(([v]) => <p key={v} className="hint">Only one {PROVIDERS[v].short} account is supported</p>)}
+      {PROVIDER_OPTIONS.filter(([v]) => isTaken(v)).map(([v]) => <p key={v} className="hint">Only one {PROVIDERS[v].short} account is supported</p>)}
       <label>Name<input value={draft.name} onChange={(e) => set("name", e.target.value)} autoFocus />{err("name")}</label>
       {!info.claudeConfigDir ? (
         <p className="hint">{info.short} works through {info.cli}, which keeps its own login (Log in opens Terminal on {info.cli}). Only one {info.short} account is supported, and it takes work only when named.</p>
