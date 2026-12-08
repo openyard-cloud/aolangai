@@ -64,6 +64,7 @@ beforeEach(() => {
     AOLANGAI_TEST_CALLER: "none",
     FAKE_CLAUDE_LOG: logFile,
     FAKE_AGY_LOG: path.join(work, "agy-log.json"),
+    FAKE_AGENT_LOG: path.join(work, "agent-log.json"),
     TSX_TSCONFIG_PATH: TSCONFIG,
   });
   script({ lines: [init("s1"), text("working"), result("s1", "result s1")] });
@@ -282,6 +283,34 @@ describe("run", () => {
     expect(repos.runs.recent(10).map((x) => x.accountId)).toEqual(["b", "a"]);
   });
 
+  it("a named Cursor run goes to agent: the prompt on stdin, the answer on stdout, a second run resumes the session", async () => {
+    account("u", { name: "Cursor", provider: "cursor" });
+    env.FAKE_AGENT_SCRIPT = JSON.stringify({
+      lines: [
+        { type: "system", subtype: "init", apiKeySource: "login", session_id: "s1", model: "Auto" },
+        { type: "result", subtype: "success", is_error: false, result: "from cursor", session_id: "s1", usage: { inputTokens: 1, outputTokens: 1 } },
+      ],
+    });
+    const first = await cli(["run", "say hi", "--account", "Cursor"]);
+    expect(first).toMatchObject({ code: 0, stdout: "from cursor\n" });
+    const log = () => JSON.parse(fs.readFileSync(path.join(work, "agent-log.json"), "utf8")) as { argv: string[]; stdin: string };
+    expect(log().argv).toEqual(["-p", "--output-format", "stream-json", "--trust"]);
+    expect(log().stdin).toBe("say hi");
+    expect(repos.runs.get(1)).toMatchObject({ status: "done", accountId: "u", sessionId: "s1" });
+    expect((await cli(["run", "more", "--account", "Cursor"])).code).toBe(0);
+    expect(log().argv).toEqual(expect.arrayContaining(["--resume", "s1"]));
+  });
+
+  it("a Cursor account is never a failover target: exit 3 and the reasons say it runs only when named", async () => {
+    account("u", { name: "Cursor", provider: "cursor" });
+    script(LIMIT);
+    const r = await cli(["run", "x"]);
+    expect(r.code).toBe(3);
+    expect(r.stderr).toMatch(/No account can take this run\n- Claude A: limited until .*\n- Cursor: only when named \(--account\)\n/);
+    expect(repos.runs.recent(10).map((x) => [x.accountId, x.status])).toEqual([["a", "limited"]]);
+    expect(fs.existsSync(path.join(work, "agent-log.json"))).toBe(false);
+  });
+
   it("a Gemini account is never a failover target: exit 3 and the reasons say it runs only when named", async () => {
     account("g", { name: "Gemini", provider: "antigravity" });
     script(LIMIT);
@@ -368,6 +397,37 @@ describe("run", () => {
       const r = await cli(["run", "x again", "--retry-of", "1", "--account", "Claude A"]);
       expect(r.code).toBe(0);
       expect(repos.runs.get(2)).toMatchObject({ accountId: "a", retryOf: 1 });
+    });
+  });
+
+  describe("--retry-of on a Cursor run", () => {
+    const CURSOR_OK = {
+      lines: [
+        { type: "system", subtype: "init", apiKeySource: "login", session_id: "s1", model: "Auto" },
+        { type: "result", subtype: "success", is_error: false, result: "from cursor", session_id: "s1", usage: { inputTokens: 1, outputTokens: 1 } },
+      ],
+    };
+    it("with no --account runs on the Cursor account again and never fails over", async () => {
+      account("u", { name: "Cursor", provider: "cursor" });
+      env.FAKE_AGENT_SCRIPT = JSON.stringify(CURSOR_OK);
+      expect((await cli(["run", "x", "--account", "Cursor"])).code).toBe(0);
+      const r = await cli(["run", "x again", "--retry-of", "1"]);
+      expect(r).toMatchObject({ code: 0, stdout: "from cursor\n" });
+      expect(repos.runs.get(2)).toMatchObject({ status: "done", accountId: "u", retryOf: 1 });
+      // a limit on the retry stays on Cursor: the account counts as named, so no failover
+      env.FAKE_AGENT_SCRIPT = JSON.stringify({ lines: [{ type: "result", subtype: "error", is_error: true, result: "You have hit your usage limit", session_id: "s1" }], exitCode: 1 });
+      const limited = await cli(["run", "x again", "--retry-of", "1"]);
+      expect(limited.stderr).not.toContain("Moving the task");
+      expect(repos.runs.recent(10).map((x) => x.accountId)).not.toContain("a");
+    });
+    it("a retry of a Claude run never goes to a Cursor account", async () => {
+      account("u", { name: "Cursor", provider: "cursor" });
+      env.FAKE_AGENT_SCRIPT = JSON.stringify(CURSOR_OK);
+      expect((await cli(["run", "x"])).code).toBe(0);
+      expect(repos.runs.get(1)?.accountId).toBe("a");
+      expect((await cli(["run", "x again", "--retry-of", "1"])).code).toBe(0);
+      expect(repos.runs.get(2)).toMatchObject({ accountId: "a", retryOf: 1 });
+      expect(fs.existsSync(path.join(work, "agent-log.json"))).toBe(false);
     });
   });
 
@@ -523,16 +583,18 @@ describe("refusals (exit 2)", () => {
     expect(r).toMatchObject({ code: 2, stdout: "", stderr: "[aolangai] A worker cannot delegate further\n" });
   });
 
-  const noneOf = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].some((d) => ["claude", "agy"].some((c) => fs.existsSync(path.join(d, c))));
+  const noneOf = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].some((d) => ["claude", "agy", "agent"].some((c) => fs.existsSync(path.join(d, c))));
   const CLAUDE_GONE = "The claude command was not found on the PATH or in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, /usr/bin or /bin";
   const AGY_GONE = "The agy command was not found on the PATH or in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, /usr/bin or /bin";
-  it.skipIf(noneOf)("neither claude nor agy is installed: exit 2 and both not-found texts", async () => {
+  const AGENT_GONE = "The agent command (Cursor CLI) was not found on the PATH or in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, /usr/bin or /bin";
+  it.skipIf(noneOf)("no worker command is installed: exit 2 and the three not-found texts", async () => {
     const home = path.join(work, "home");
     fs.mkdirSync(home);
     const r = await cli(["run", "x"], { env: { ...env, HOME: home, PATH: path.join(work, "empty") } });
     expect(r).toMatchObject({ code: 2, stdout: "" });
     expect(r.stderr).toContain(CLAUDE_GONE);
     expect(r.stderr).toContain(AGY_GONE);
+    expect(r.stderr).toContain(AGENT_GONE);
     expect(repos.runs.recent(5)).toEqual([]);
   });
 
@@ -552,6 +614,34 @@ describe("refusals (exit 2)", () => {
     const named = await cli(["run", "x", "--account", "Gemini"], { env: e });
     expect(named).toMatchObject({ code: 0, stdout: "from gemini\n" });
     expect(repos.runs.get(1)).toMatchObject({ status: "done", accountId: "g", sessionId: "c1" });
+    const unnamed = await cli(["run", "x"], { env: e });
+    expect(unnamed.code).toBe(2);
+    expect(unnamed.stderr).toContain("claude not installed");
+  });
+});
+
+describe("only the agent command is installed", () => {
+  const noneOf = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].some((d) => ["claude", "agy", "agent"].some((c) => fs.existsSync(path.join(d, c))));
+  it.skipIf(noneOf)("a named Cursor account runs, and an unnamed run says claude is not installed", async () => {
+    const home = path.join(work, "home");
+    const agentOnly = path.join(work, "agent-only");
+    fs.mkdirSync(home);
+    fs.mkdirSync(agentOnly);
+    fs.symlinkSync(fake.agentPath, path.join(agentOnly, "agent"));
+    account("u", { name: "Cursor", provider: "cursor" });
+    const e = {
+      ...env,
+      HOME: home,
+      PATH: agentOnly,
+      FAKE_AGENT_SCRIPT: JSON.stringify({
+        lines: [
+          { type: "system", subtype: "init", apiKeySource: "login", session_id: "s1", model: "Auto" },
+          { type: "result", subtype: "success", is_error: false, result: "from cursor", session_id: "s1", usage: { inputTokens: 1, outputTokens: 1 } },
+        ],
+      }),
+    };
+    expect(await cli(["run", "x", "--account", "Cursor"], { env: e })).toMatchObject({ code: 0, stdout: "from cursor\n" });
+    expect(repos.runs.get(1)).toMatchObject({ status: "done", accountId: "u", sessionId: "s1" });
     const unnamed = await cli(["run", "x"], { env: e });
     expect(unnamed.code).toBe(2);
     expect(unnamed.stderr).toContain("claude not installed");

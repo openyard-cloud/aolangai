@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { Account } from "../types.js";
-import { AGY_NOT_FOUND, applyClaudeConfigDir, CLAUDE_NOT_FOUND, CLAUDE_SEARCH_DIRS, childEnv, findExecutable } from "./env.js";
+import { AGENT_NOT_FOUND, AGY_NOT_FOUND, applyClaudeConfigDir, CLAUDE_NOT_FOUND, CLAUDE_SEARCH_DIRS, childEnv, findExecutable } from "./env.js";
 
 const saved = { ...process.env };
 afterEach(() => {
@@ -39,6 +39,11 @@ test("CLAUDE_NOT_FOUND says that claude was not found and names every folder fin
 test("AGY_NOT_FOUND is CLAUDE_NOT_FOUND for agy", () => {
   expect(AGY_NOT_FOUND).toBe("The agy command was not found on the PATH or in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, /usr/bin or /bin");
   expect(AGY_NOT_FOUND.replace("agy", "claude")).toBe(CLAUDE_NOT_FOUND);
+});
+
+test("AGENT_NOT_FOUND names the Cursor CLI and the same places as CLAUDE_NOT_FOUND", () => {
+  expect(AGENT_NOT_FOUND).toBe("The agent command (Cursor CLI) was not found on the PATH or in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, /usr/bin or /bin");
+  expect(AGENT_NOT_FOUND.replace("agent command (Cursor CLI)", "claude command")).toBe(CLAUDE_NOT_FOUND);
 });
 
 test("findExecutable finds a command on PATH and by absolute path, and refuses non-executables", () => {

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   isNoPlanError,
+  AGENT_NOT_FOUND,
   AGY_NOT_FOUND,
   CLAUDE_NOT_FOUND,
   DispatchRefused,
@@ -141,8 +142,9 @@ export async function runCommand(o: RunOptions, c: RunContext): Promise<number> 
   }
   const claudePath = findExecutable("claude") ?? undefined;
   const agyPath = findExecutable("agy") ?? undefined;
-  if (!claudePath && !agyPath) {
-    io.err(`${PREFIX}${CLAUDE_NOT_FOUND}\n${PREFIX}${AGY_NOT_FOUND}\n`);
+  const agentPath = findExecutable("agent") ?? undefined;
+  if (!claudePath && !agyPath && !agentPath) {
+    io.err(`${PREFIX}${CLAUDE_NOT_FOUND}\n${PREFIX}${AGY_NOT_FOUND}\n${PREFIX}${AGENT_NOT_FOUND}\n`);
     return 2;
   }
   const pidStart = await ownProcessStart(process.pid);
@@ -176,7 +178,7 @@ export async function runCommand(o: RunOptions, c: RunContext): Promise<number> 
     dispatch(
       {
         repos,
-        paths: { claude: claudePath, agy: agyPath },
+        paths: { claude: claudePath, agy: agyPath, agent: agentPath },
         ...(fetch ? { fetch } : {}),
         env: c.env,
         now: Date.now,

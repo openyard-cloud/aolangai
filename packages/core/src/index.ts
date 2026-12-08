@@ -2,7 +2,7 @@ export * from "./types.js";
 export { PROVIDERS, providerInfo, type ProviderInfo } from "./providers.js";
 export { openDb, type Db } from "./store/db.js";
 export { createRepos, type Repos } from "./store/repos.js";
-export { AGY_NOT_FOUND, AGY_NOT_LOGGED_IN, applyClaudeConfigDir, CLAUDE_NOT_FOUND, childEnv, findExecutable, expandHome } from "./accounts/env.js";
+export { AGENT_NOT_FOUND, AGY_NOT_FOUND, AGY_NOT_LOGGED_IN, applyClaudeConfigDir, CLAUDE_NOT_FOUND, childEnv, findExecutable, expandHome } from "./accounts/env.js";
 export {
   selectAccount,
   folderAllowed,
@@ -30,6 +30,7 @@ export {
   type ClaudeRunRequest,
 } from "./runs/claude-run.js";
 export { DEFAULT_AGY_MODE, READ_ONLY_AGY_MODE, agyArgs, agyEnv, runAgy, type AgyRunRequest } from "./runs/agy-run.js";
+export { cursorArgs, cursorEnv, runCursor, type CursorRunRequest } from "./runs/cursor-run.js";
 export { superviseProcess, type ProcessSpec, type SuperviseOptions, type WorkerLabel, type WorkerOutcome } from "./runs/supervise.js";
 export { DispatchRefused, dispatch, isNoPlanError, type DispatchDeps, type DispatchRequest, type RefuseCode } from "./runs/dispatch.js";
 export { LOST_DISPATCHER, processStart, stopAll, stopRun, sweepDeadRuns, type ControlOptions } from "./runs/control.js";

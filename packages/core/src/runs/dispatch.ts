@@ -5,9 +5,10 @@ import { canonicalPath } from "../guards/paths.js";
 import { markLimited, refreshStale, type UsageFetch } from "../status/quota-poller.js";
 import type { Repos } from "../store/repos.js";
 import { providerInfo } from "../providers.js";
-import type { Account, AccountStatus, Caller, ConnectionState, Limits, Run } from "../types.js";
+import { providerOf, type Account, type AccountStatus, type Caller, type ConnectionState, type Limits, type Provider, type Run } from "../types.js";
 import { runAgy } from "./agy-run.js";
 import { NEST_ENV, runClaude } from "./claude-run.js";
+import { runCursor } from "./cursor-run.js";
 import { processStart, sweepDeadRuns, type ControlOptions } from "./control.js";
 import type { WorkerOutcome } from "./supervise.js";
 import { cut } from "./tool-text.js";
@@ -116,8 +117,8 @@ export async function dispatch(deps: DispatchDeps, req: DispatchRequest): Promis
     const exe = pathFor(deps, account);
     const { cli } = providerInfo(account);
     if (!exe) throw new Error(`The ${cli} command was not given to dispatch`);
-    if (cli === "agent") throw new Error("Cursor is not supported yet");
-    const outcome = cli === "agy" ? await runAgy({ ...base, agyPath: exe }) : await runClaude({ ...base, claudePath: exe });
+    const outcome =
+      cli === "agy" ? await runAgy({ ...base, agyPath: exe }) : cli === "agent" ? await runCursor({ ...base, agentPath: exe }) : await runClaude({ ...base, claudePath: exe });
     recordOutcome(deps, run.id, account, outcome);
   } catch (e) {
     recordCrash(deps, run, e);
@@ -161,7 +162,8 @@ async function refreshCandidates(deps: DispatchDeps, fetch: UsageFetch, req: Dis
     }
     const eligible = accounts.filter(
       // An account without a plan is still asked: numbers coming back is how a paid plan is noticed. One whose CLI is not installed is not.
-      (a) => a.accepting && pathFor(deps, a) !== undefined && repos.status.get(a.id)?.connection?.state !== "not-logged-in" && folderAllowed(a, cwd),
+      // A provider the fetch cannot ask about (no `has`: it asks them all) is left alone, so no error is stored on its accounts.
+      (a) => a.accepting && pathFor(deps, a) !== undefined && (fetch as { has?: (p: Provider) => boolean }).has?.(providerOf(a)) !== false && repos.status.get(a.id)?.connection?.state !== "not-logged-in" && folderAllowed(a, cwd),
     );
     await refreshStale(repos, fetch, eligible, limits.quotaStaleMs, deps.now);
   } catch {
@@ -275,7 +277,7 @@ function connectionAfterFailure(account: Account, error: string): ConnectionStat
     case "agy":
       return /authentication (required|failed)/i.test(error) ? "not-logged-in" : undefined;
     case "agent":
-      return undefined; // Cursor's texts are read by its runner (a later task)
+      return /not logged in|authentication required|please log in/i.test(error) ? "not-logged-in" : undefined;
     case "claude":
       return /not logged in/i.test(error) ? "not-logged-in" : isNoPlanError(error) ? "no-plan" : undefined;
   }
@@ -300,7 +302,7 @@ function recordOutcome(deps: DispatchDeps, runId: number, account: Account, out:
         break;
       case "failed": {
         repos.runs.update(runId, { status: "failed", error: out.error, sessionId, finishedAt: now });
-        // Each worker's own texts: Claude Code's mean nothing for agy, and agy's nothing for Claude Code.
+        // Each worker's own texts: Claude Code's mean nothing for agy or agent, and theirs nothing for Claude Code.
         const state = connectionAfterFailure(account, out.error);
         if (state) {
           // Read now, not before the run: the poller or the app may have written this status meanwhile.
