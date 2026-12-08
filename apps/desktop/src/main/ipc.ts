@@ -7,6 +7,7 @@ import {
   CLAUDE_NOT_FOUND,
   checkAccount,
   createAgyUsageFetcher,
+  createCursorUsageFetcher,
   mergeChecked,
   expandHome,
   folderAllowed,
@@ -15,6 +16,7 @@ import {
   installStatus,
   providerInfo,
   providerOf,
+  refreshQuota,
   shimText,
   skillStatus,
   stopAll,
@@ -27,6 +29,7 @@ import {
   type InstallPaths,
   type InstallStatus,
   type Repos,
+  type UsageFetch,
 } from "@aolangai/core";
 import { API_METHODS, AUTO_CONFIG_DIR, DESKTOP_KIND, TERMINAL_KIND, isTtyName, type AppApi, type AppInstallStatus, type AppNotice, type AppState, type OpenSession, type SkillPlace } from "../shared/api.js";
 import { validateLimits } from "../shared/limits.js";
@@ -85,6 +88,8 @@ export interface ApiDeps {
   emitState(state: AppState): void;
   /** Tells the owner something that happened outside any run row, e.g. a retry the CLI refused. */
   emitNotice(notice: AppNotice): void;
+  /** Reads a Cursor account's usage; default: agent's /usage panel through `script`, in `<userData>/cursor-probe`. */
+  cursorUsage?: UsageFetch;
 }
 
 export type MainApi = AppApi & {
@@ -358,7 +363,8 @@ export function createApi(deps: ApiDeps): MainApi {
       // The Gemini check asks agy for its quota; the executable is looked up per check, so an install shows up at once.
       const agy = deps.which("agy");
       const agyUsage = agy ? createAgyUsageFetcher({ agyPath: agy, cwd: path.join(deps.userData, "quota-probe") }) : undefined;
-      const checked = await checkAccount(accountOrThrow(id), { exec: deps.exec, which: deps.which, ...(agyUsage ? { agyUsage } : {}) });
+      const account = accountOrThrow(id);
+      const checked = await checkAccount(account, { exec: deps.exec, which: deps.which, ...(agyUsage ? { agyUsage } : {}) });
       let connection = checked;
       // The check takes a while; re-read the status now so a quota update that landed meanwhile survives. A no-plan
       // mark outlives a check that only sees the login.
@@ -371,6 +377,14 @@ export function createApi(deps: ApiDeps): MainApi {
         }),
       );
       autoInstall(); // a config dir typed by hand is created by `claude auth login`, after loginAccount ran; never throws
+      // A Cursor account's usage is asked at once (the poller asks it only every 15 minutes); the answer is stored like
+      // a poll, and an ask that finds no login turns the connection into not-logged-in.
+      const agent = providerOf(account) === "cursor" && connection.state === "connected" && repos.accounts.get(id) ? deps.which("agent") : null;
+      if (agent) {
+        const ask = deps.cursorUsage ?? createCursorUsageFetcher({ agentPath: agent, cwd: path.join(deps.userData, "cursor-probe") });
+        const asked = await written(() => refreshQuota(repos, ask, account));
+        if (repos.accounts.get(id)) connection = asked.connection ?? connection;
+      }
       return connection;
     },
 

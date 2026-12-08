@@ -1,9 +1,9 @@
-import { AGY_NOT_LOGGED_IN } from "../accounts/env.js";
+import { AGENT_NOT_LOGGED_IN, AGY_NOT_LOGGED_IN } from "../accounts/env.js";
 import type { Repos } from "../store/repos.js";
-import { providerInfo } from "../providers.js";
+import { providerInfo, type ProviderInfo } from "../providers.js";
 import { canAsk } from "./agy-usage.js";
 import type { Account, AccountLimit, AccountStatus } from "../types.js";
-import { parseLimitMessage, quotaFromAgyUsage, quotaFromUsageResponse } from "./quota.js";
+import { parseLimitMessage, quotaFromAgyUsage, quotaFromCursorUsage, quotaFromUsageResponse, type QuotaSnapshot } from "./quota.js";
 import type { UsageFetch } from "./usage-fetcher.js";
 
 export { type UsageFetch } from "./usage-fetcher.js";
@@ -12,12 +12,39 @@ export const POLL_INTERVAL_MS = 60_000;
 export const POLL_TIMEOUT_MS = 15_000;
 /** An account whose ask failed (e.g. not logged in) is asked again by the poller only after this long. */
 export const POLL_BACKOFF_MS = 5 * 60_000;
+/** A Cursor ask starts agent's screen (some seconds): the poller and a run ask at most this often, a failed ask included. */
+export const CURSOR_ASK_EVERY_MS = 15 * 60_000;
+/** How long a Cursor ask may take (the reader gives up after 30 s by itself). */
+export const CURSOR_POLL_TIMEOUT_MS = 45_000;
 const ERROR_CAP = 120;
 
 const TIMEOUT = Symbol("timeout");
 const CANCELLED = Symbol("cancelled");
 
 const WINDOWS = ["fiveHour", "sevenDay", "models"] as const;
+
+type Cli = ProviderInfo["cli"];
+
+/** What each CLI rejects with when it wants a login: only the account's own CLI can say so. */
+const NOT_LOGGED_IN: Partial<Record<Cli, string>> = { agy: AGY_NOT_LOGGED_IN, agent: AGENT_NOT_LOGGED_IN };
+
+/** The least time between two asks for this account (0: no minimum), counted from the last answer or failure. */
+const askEveryMs = (a: Account) => (providerInfo(a).cli === "agent" ? CURSOR_ASK_EVERY_MS : 0);
+
+/** Whether the account was asked (answer or failure) less than its minimum time ago. */
+function askedRecently(s: AccountStatus | undefined, a: Account, now: number): boolean {
+  const every = askEveryMs(a);
+  if (!every) return false;
+  const last = Math.max(s?.quotaAt ?? -Infinity, s?.pollErrorAt ?? -Infinity);
+  return now - last < every;
+}
+
+/** Reads an answer as its CLI's: each sends its own shape. */
+function snapshotOf(cli: Cli, res: unknown): (QuotaSnapshot & { onDemand?: boolean }) | null {
+  if (cli === "agy") return quotaFromAgyUsage(res);
+  if (cli === "agent") return quotaFromCursorUsage(res);
+  return quotaFromUsageResponse(res);
+}
 
 /**
  * Asks one account for its plan quota and stores the answer in `repos.status`. Never throws for a failed or hung ask:
@@ -34,21 +61,22 @@ export async function refreshQuota(repos: Repos, fetch: UsageFetch, a: Account, 
   const ac = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let onCancel: (() => void) | undefined;
+  const { cli } = providerInfo(a);
   const gate = new Promise<typeof TIMEOUT | typeof CANCELLED>((resolve) => {
-    timer = setTimeout(() => (ac.abort(), resolve(TIMEOUT)), POLL_TIMEOUT_MS);
+    timer = setTimeout(() => (ac.abort(), resolve(TIMEOUT)), cli === "agent" ? CURSOR_POLL_TIMEOUT_MS : POLL_TIMEOUT_MS);
     onCancel = () => (ac.abort(), resolve(CANCELLED));
     signal?.addEventListener("abort", onCancel, { once: true });
   });
   let res: unknown;
   let error: string | undefined;
-  let loginWanted = false; // agy said it is not logged in
+  let loginWanted = false; // the account's CLI said it is not logged in
   try {
     const out = await Promise.race([fetch(a, ac.signal), gate]);
     if (out === CANCELLED) return current();
     if (out === TIMEOUT) error = "Could not get quota: timed out";
     else res = out;
   } catch (e) {
-    loginWanted = e instanceof Error && e.message === AGY_NOT_LOGGED_IN;
+    loginWanted = e instanceof Error && NOT_LOGGED_IN[cli] !== undefined && e.message === NOT_LOGGED_IN[cli];
     error = `Could not get quota: ${(e instanceof Error ? e.message : String(e)).slice(0, ERROR_CAP)}`;
   } finally {
     clearTimeout(timer);
@@ -57,9 +85,8 @@ export async function refreshQuota(repos: Repos, fetch: UsageFetch, a: Account, 
   }
   if (signal?.aborted) return current();
 
-  // The shape of the answer depends on the CLI asked: agy sends its own (Cursor has its own ask in a later task).
-  const agy = providerInfo(a).cli === "agy";
-  const snap = error ? null : agy ? quotaFromAgyUsage(res) : quotaFromUsageResponse(res);
+  // The shape of the answer depends on the CLI asked.
+  const snap = error ? null : snapshotOf(cli, res);
   // An answer with no readable window (the experimental API changed shape) proves nothing about the account.
   const unreadable = snap && !snap.fiveHour && !snap.sevenDay && !snap.models && !snap.blocked;
   const at = now();
@@ -68,17 +95,18 @@ export async function refreshQuota(repos: Repos, fetch: UsageFetch, a: Account, 
   return repos.tx(() => {
     const status = current();
     if (!snap || unreadable) {
-      const pollError = error ?? (snap ? "Could not read the quota numbers" : noNumbers(res, agy));
-      const connection = loginWanted && agy ? { state: "not-logged-in" as const, detail: AGY_NOT_LOGGED_IN, checkedAt: at } : status.connection;
+      const pollError = error ?? (snap ? "Could not read the quota numbers" : noNumbers(res, cli));
+      const connection = loginWanted ? { state: "not-logged-in" as const, detail: NOT_LOGGED_IN[cli]!, checkedAt: at } : status.connection;
       return save(repos, { ...status, ...(connection ? { connection } : {}), pollError, pollErrorAt: at });
     }
 
-    const { pollError: _, pollErrorAt: _e, fiveHour: _5, sevenDay: _7, models: _m, ...rest } = status;
+    const { pollError: _, pollErrorAt: _e, fiveHour: _5, sevenDay: _7, models: _m, onDemand: _o, ...rest } = status;
     const next: AccountStatus = {
       ...rest,
       ...(snap.fiveHour ? { fiveHour: snap.fiveHour } : {}),
       ...(snap.sevenDay ? { sevenDay: snap.sevenDay } : {}),
       ...(snap.models ? { models: snap.models } : {}),
+      ...(snap.onDemand !== undefined ? { onDemand: snap.onDemand } : {}),
       quotaAt: at,
     };
     if (snap.blocked) {
@@ -97,13 +125,14 @@ export async function refreshQuota(repos: Repos, fetch: UsageFetch, a: Account, 
 /**
  * Refreshes, one after another (each ask starts a Claude process), the accounts whose quota is older than `staleMs`.
  * An account whose last ask failed less than `POLL_BACKOFF_MS` ago is skipped, so a broken account does not slow
- * every caller down; its old numbers stay.
+ * every caller down; its old numbers stay. A Cursor account is asked at most every CURSOR_ASK_EVERY_MS.
  */
 export async function refreshStale(repos: Repos, fetch: UsageFetch, accounts: Account[], staleMs: number, now: () => number = Date.now): Promise<void> {
   for (const a of accounts) {
     const s = repos.status.get(a.id);
     const t = now();
     if (s?.pollErrorAt !== undefined && t - s.pollErrorAt < POLL_BACKOFF_MS) continue;
+    if (askedRecently(s, a, t)) continue;
     if (s?.quotaAt === undefined || t - s.quotaAt > staleMs) await refreshQuota(repos, fetch, a, now);
   }
 }
@@ -123,7 +152,8 @@ export function markLimited(repos: Repos, accountId: string, message: string, no
 
 /**
  * Refreshes every account's quota on a timer (for the app). The account list is read on every tick, so accounts added
- * later are picked up. An account whose ask failed is skipped for `POLL_BACKOFF_MS`.
+ * later are picked up. An account whose ask failed is skipped for `POLL_BACKOFF_MS`; a Cursor account is asked at most
+ * every CURSOR_ASK_EVERY_MS, counted from the last ask wherever it was made (the poller, Check, a run).
  */
 export class QuotaPoller {
   private readonly nextPollAt = new Map<string, number>();
@@ -166,8 +196,11 @@ export class QuotaPoller {
       if ((this.nextPollAt.get(a.id) ?? 0) > Date.now()) continue;
       // A provider whose CLI is not installed is not asked: that is no error of the account.
       if (!canAsk(this.fetch, a)) continue;
-      // agy opens a Google login tab in the browser each time it is asked while logged out: only Check or Log in asks again.
-      if (providerInfo(a).cli === "agy" && this.repos.status.get(a.id)?.connection?.state === "not-logged-in") continue;
+      const s = this.repos.status.get(a.id);
+      // agy opens a Google login tab in the browser each time it is asked while logged out, and agent waits for a key
+      // that opens one: only Check or Log in asks again.
+      if (NOT_LOGGED_IN[providerInfo(a).cli] && s?.connection?.state === "not-logged-in") continue;
+      if (askedRecently(s, a, Date.now())) continue;
       const ac = new AbortController();
       this.inFlight = ac;
       try {
@@ -185,8 +218,9 @@ export class QuotaPoller {
 }
 
 /** Why an answer had no numbers: one that offers rate limits but sends none comes from an account without a plan. */
-function noNumbers(res: unknown, agy: boolean): string {
-  if (agy) return "agy gave no quota numbers (not logged in?)";
+function noNumbers(res: unknown, cli: Cli): string {
+  if (cli === "agy") return "agy gave no quota numbers (not logged in?)";
+  if (cli === "agent") return "Could not read Cursor usage";
   const r = typeof res === "object" && res !== null ? (res as Record<string, unknown>) : {};
   return r.rate_limits_available === true && r.rate_limits === null
     ? "Claude gave no quota numbers for this account (no Claude plan?)"

@@ -7,6 +7,7 @@ import {
   CLAUDE_NOT_FOUND,
   DispatchRefused,
   createAgyUsageFetcher,
+  createCursorUsageFetcher,
   createProviderFetch,
   createUsageFetcher,
   dispatch,
@@ -165,12 +166,14 @@ export async function runCommand(o: RunOptions, c: RunContext): Promise<number> 
     // Each account is asked by its own CLI; a CLI that is not installed is not asked.
     const quotaCwd = path.join(path.dirname(c.dbFile), "quota-probe");
     const ask = c.env.AOLANGAI_TEST_QUOTA_HANG
-      ? (() => { const h = hangingAsk(c.env.AOLANGAI_TEST_QUOTA_HANG!); return createProviderFetch({ claude: h, agy: h }); })()
+      ? (() => { const h = hangingAsk(c.env.AOLANGAI_TEST_QUOTA_HANG!); return createProviderFetch({ claude: h, agy: h, agent: h }); })()
       : createProviderFetch({
           ...(claudePath ? { claude: createUsageFetcher({ claudePath, cwd: quotaCwd }) } : {}),
           ...(agyPath ? { agy: createAgyUsageFetcher({ agyPath, cwd: quotaCwd }) } : {}),
+          // A Cursor ask starts agent's screen (some seconds): it is made at most every 15 minutes (refreshStale).
+          ...(agentPath ? { agent: createCursorUsageFetcher({ agentPath, cwd: path.join(path.dirname(c.dbFile), "cursor-probe") }) } : {}),
         });
-    // `has` stays on the wrapper: dispatch leaves out the accounts of a provider that has no ask (Cursor, for now).
+    // `has` stays on the wrapper: dispatch leaves out the accounts of a provider that has no ask (a CLI not installed).
     fetch = Object.assign((a: Account, signal: AbortSignal) => ask(a, AbortSignal.any([signal, abort.signal])), { has: ask.has });
   }
 

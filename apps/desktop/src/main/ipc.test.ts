@@ -315,6 +315,48 @@ test("checkAccount: a failed skill install still returns the right check result"
   await expect(s.api.checkAccount("a1")).resolves.toMatchObject({ state: "connected" });
 });
 
+test("checkAccount on a Cursor account: `agent status`, then the usage asked at once and stored", async () => {
+  const s = setup();
+  s.found.agent = "/usr/local/bin/agent";
+  insertAccount(s.repos, { provider: "cursor", name: "Cursor" });
+  s.handlers.exec = async (cmd, args, env) => {
+    s.execs.push({ cmd, args, env });
+    return { code: 0, stdout: JSON.stringify({ status: "authenticated", isAuthenticated: true, userInfo: { email: "someone@example.com" } }) };
+  };
+  const asked: string[] = [];
+  s.deps.cursorUsage = async (a) => (asked.push(a.id), "Usage • Pro   Resets Jan 7\n Included   4% used\n On-Demand   Enabled\n");
+  const res = await s.api.checkAccount("a1");
+  expect(res).toMatchObject({ state: "connected", detail: "Cursor" });
+  expect(s.execs[0]).toMatchObject({ cmd: "/usr/local/bin/agent", args: ["status", "--format", "json"] });
+  expect(asked).toEqual(["a1"]);
+  const stored = s.repos.status.get("a1")!;
+  expect(stored.models?.[0]).toMatchObject({ name: "Included", usedPct: 4 });
+  expect(stored.onDemand).toBe(true);
+  expect(stored.connection).toMatchObject({ state: "connected" });
+  expect(JSON.stringify(stored)).not.toContain("example.com");
+});
+
+test("checkAccount on a Cursor account: logged out is not asked for usage; an ask that finds no login says not-logged-in", async () => {
+  const s = setup();
+  s.found.agent = "/usr/local/bin/agent";
+  insertAccount(s.repos, { provider: "cursor", name: "Cursor" });
+  const asked: string[] = [];
+  s.handlers.exec = async () => ({ code: 0, stdout: JSON.stringify({ isAuthenticated: false, message: "Not logged in" }) });
+  s.deps.cursorUsage = async (a) => (asked.push(a.id), Promise.reject(new Error("agent is not logged in")));
+  expect(await s.api.checkAccount("a1")).toMatchObject({ state: "not-logged-in" });
+  expect(asked).toEqual([]);
+  s.handlers.exec = async () => ({ code: 0, stdout: JSON.stringify({ isAuthenticated: true }) });
+  expect(await s.api.checkAccount("a1")).toMatchObject({ state: "not-logged-in", detail: "agent is not logged in" });
+  expect(asked).toEqual(["a1"]);
+  expect(s.repos.status.get("a1")?.pollError).toBe("Could not get quota: agent is not logged in");
+});
+
+test("checkAccount on a Cursor account without agent: not installed", async () => {
+  const s = setup();
+  insertAccount(s.repos, { provider: "cursor", name: "Cursor" });
+  expect(await s.api.checkAccount("a1")).toMatchObject({ state: "not-installed" });
+});
+
 test("checkAccount with a missing account: throws", async () => {
   await expect(setup().api.checkAccount("nope")).rejects.toThrow(/No account/);
 });

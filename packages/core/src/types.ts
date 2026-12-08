@@ -57,6 +57,8 @@ export interface AccountStatus {
   pollErrorAt?: number;
   limit?: AccountLimit;
   connection?: ConnectionStatus;
+  /** Cursor only: whether on-demand billing is on (runs may then cost money past the plan); from the last usage read. */
+  onDemand?: boolean;
 }
 
 export type RunStatus = "running" | "done" | "failed" | "stopped" | "limited";

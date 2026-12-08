@@ -1,6 +1,6 @@
 import { describe, test, expect } from "vitest";
 import fs from "node:fs";
-import { parseLimitMessage, quotaFromAgyUsage, quotaFromUsageResponse } from "./quota.js";
+import { parseLimitMessage, quotaFromAgyUsage, quotaFromCursorUsage, quotaFromUsageResponse, screenText } from "./quota.js";
 
 // Trimmed from a real response (a team account).
 const RESPONSE = {
@@ -165,5 +165,76 @@ describe("quotaFromAgyUsage", () => {
     ["buckets not an array", agyUsage([{ name: "G", buckets: 3 }])],
   ])("not the expected shape (%s) is null", (_n, v) => {
     expect(quotaFromAgyUsage(v)).toBeNull();
+  });
+});
+
+describe("screenText", () => {
+  test("drops colours and links, turns cursor-forward into spaces and other cursor moves into line breaks", () => {
+    expect(screenText("\x1b[2mA\x1b[22m\x1b[3CB\x1b[2K\x1b[1AC\r\nD\x1b]8;;https://x.example\x07E\x1b]8;;\x07")).toBe("A   B\n\nC\nDE");
+    expect(screenText("plain\ntext")).toBe("plain\ntext");
+  });
+});
+
+describe("quotaFromCursorUsage", () => {
+  // What `script` saw while agent showed its /usage panel (a real capture; the folder replaced).
+  const RAW = fs.readFileSync(new URL("./fixtures/cursor-usage-panel.raw", import.meta.url), "utf8");
+  // The same capture with every escape turned into a line break: labels and their "% used" on separate lines.
+  const TXT = fs.readFileSync(new URL("./fixtures/cursor-usage-panel.txt", import.meta.url), "utf8");
+  const NOW = new Date(2026, 11, 8, 10, 0).getTime(); // Dec 8 2026, local time
+  const JAN7 = new Date(2027, 0, 7).getTime(); // the next Jan 7, local midnight
+
+  test("reads the real panel: Included, Auto and API rows with the reset date, on-demand off", () => {
+    const expected = {
+      models: [
+        { name: "Included", usedPct: 1, resetsAt: JAN7 },
+        { name: "Auto", usedPct: 1, resetsAt: JAN7 },
+        { name: "API", usedPct: 0, resetsAt: JAN7 },
+      ],
+      onDemand: false,
+    };
+    expect(quotaFromCursorUsage(RAW, NOW)).toEqual(expected);
+    expect(quotaFromCursorUsage(screenText(RAW), NOW)).toEqual(expected);
+    expect(quotaFromCursorUsage(TXT, NOW)).toEqual(expected);
+  });
+
+  test("on-demand enabled is read as on", () => {
+    expect(quotaFromCursorUsage(TXT.replace("On-Demand       Disabled", "On-Demand       Enabled"), NOW)!.onDemand).toBe(true);
+  });
+
+  test("Included at 100 % with on-demand off blocks the account until the reset; with on-demand on it does not", () => {
+    const full = TXT.replace("Included        1% used", "Included        100% used");
+    expect(quotaFromCursorUsage(full, NOW)!.blocked).toEqual({ message: "Out of included Cursor usage", until: JAN7 });
+    expect(quotaFromCursorUsage(full.replace("Disabled", "Enabled"), NOW)!.blocked).toBeUndefined();
+    // over 100 is clamped and still blocks; no reset date blocks with no end
+    const over = quotaFromCursorUsage(full.replace("100% used", "130% used").replace("Resets Jan 7", ""), NOW)!;
+    expect(over.models![0]).toEqual({ name: "Included", usedPct: 100 });
+    expect(over.blocked).toEqual({ message: "Out of included Cursor usage" });
+  });
+
+  test("a reset date later this year stays in this year; decimals are kept", () => {
+    const march = new Date(2026, 2, 1).getTime();
+    const snap = quotaFromCursorUsage("Usage Pro Resets Mar 15\n Included  12.5% used\n On-Demand Disabled", march)!;
+    expect(snap.models).toEqual([{ name: "Included", usedPct: 12.5, resetsAt: new Date(2026, 2, 15).getTime() }]);
+  });
+
+  test("a panel drawn twice is read from its last drawing", () => {
+    const twice = TXT + "\n" + TXT.replace("Included        1% used", "Included        7% used");
+    expect(quotaFromCursorUsage(twice, NOW)!.models![0]!.usedPct).toBe(7);
+  });
+
+  test.each<[string, unknown]>([
+    ["not a string", { models: [] }],
+    ["empty", ""],
+    ["other wording", "Usage\nIncluded: one percent\nOn-Demand Disabled"],
+    ["only Auto and API rows", "Auto 1% used\nAPI 0% used\nOn-Demand Disabled"],
+    ["the screen before the panel", "Cursor Agent\nPlan, search, build anything\nAuto\n/Users/x/proj · master"],
+  ])("anything else (%s) is null", (_n, v) => {
+    expect(quotaFromCursorUsage(v, NOW)).toBeNull();
+  });
+
+  test("an unreadable reset date or on-demand value is left out, the numbers stay", () => {
+    const snap = quotaFromCursorUsage("Resets Foo 7\nIncluded 3% used\nOn-Demand Maybe", NOW)!;
+    expect(snap).toEqual({ models: [{ name: "Included", usedPct: 3 }] });
+    expect(quotaFromCursorUsage("Resets Feb 31\nIncluded 3% used", NOW)!.models![0]!.resetsAt).toBeUndefined();
   });
 });

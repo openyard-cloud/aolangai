@@ -6,7 +6,7 @@ import { superviseProcess, type WorkerOutcome } from "./supervise.js";
 export type CursorRunRequest = Omit<ClaudeRunRequest, "claudePath"> & { agentPath: string };
 
 /** Variables that point `agent` at another login or endpoint than the account's own. */
-const CURSOR_KEY_VARS = ["CLAUDE_CONFIG_DIR", "CURSOR_API_KEY", "GROK_BUILD_API_KEY", "CURSOR_API_ENDPOINT"];
+export const CURSOR_KEY_VARS = ["CLAUDE_CONFIG_DIR", "CURSOR_API_KEY", "GROK_BUILD_API_KEY", "CURSOR_API_ENDPOINT"];
 
 /**
  * argv after the executable; the prompt is NOT in argv (it goes to stdin). Shell commands run only as far as the

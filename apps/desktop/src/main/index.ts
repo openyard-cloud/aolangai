@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createAgyUsageFetcher, createProviderFetch, createRepos, createUsageFetcher, defaultInstallPaths, findExecutable, openDb, QuotaPoller, type Db } from "@aolangai/core";
+import { createAgyUsageFetcher, createCursorUsageFetcher, createProviderFetch, createRepos, createUsageFetcher, defaultInstallPaths, findExecutable, openDb, QuotaPoller, type Db } from "@aolangai/core";
 import { INVOKE_CHANNEL, NOTICE_CHANNEL, STATE_CHANNEL, type AppNotice, type AppState } from "../shared/api.js";
 import { createApi, dispatch, type MainApi } from "./ipc.js";
 import { cliPaths, cliRuntime } from "./runtime.js";
@@ -193,18 +193,20 @@ async function main() {
   const maintenance = startMaintenance(api, { intervalMs: SWEEP_MS, sessionsMs: SESSIONS_MS });
   createWindow();
 
-  // Plan quota every minute, each account asked by its own CLI; an empty app-owned folder as cwd, no prompt is ever sent.
-  // Neither claude nor agy installed: no poller.
+  // Plan quota every minute (Cursor every 15 minutes: each ask starts agent's screen), each account asked by its own
+  // CLI; an empty app-owned folder as cwd, no prompt is ever sent. None of claude, agy and agent installed: no poller.
   const claude = findExecutable("claude");
   const agy = findExecutable("agy");
+  const agent = findExecutable("agent");
   const quotaCwd = path.join(app.getPath("userData"), "quota-probe");
   const poller =
-    claude || agy
+    claude || agy || agent
       ? new QuotaPoller(
           createRepos(pollerDb),
           createProviderFetch({
             ...(claude ? { claude: createUsageFetcher({ claudePath: claude, cwd: quotaCwd }) } : {}),
             ...(agy ? { agy: createAgyUsageFetcher({ agyPath: agy, cwd: quotaCwd }) } : {}),
+            ...(agent ? { agent: createCursorUsageFetcher({ agentPath: agent, cwd: path.join(app.getPath("userData"), "cursor-probe") }) } : {}),
           }),
         )
       : undefined;

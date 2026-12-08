@@ -301,9 +301,9 @@ describe("run", () => {
     expect(log().argv).toEqual(expect.arrayContaining(["--resume", "s1"]));
   });
 
-  it("with the quota refresh on, a named Cursor run is not asked for quota and no error is stored on the account", async () => {
+  it("with the quota refresh on, a named Cursor run whose usage was read less than 15 minutes ago is not asked again, and no error is stored", async () => {
     account("u", { name: "Cursor", provider: "cursor" });
-    repos.status.delete("u");
+    repos.status.set({ accountId: "u", models: [{ name: "Included", usedPct: 1 }], quotaAt: Date.now() - 10 * 60_000 });
     const marker = path.join(work, "asking");
     delete env.AOLANGAI_NO_QUOTA_REFRESH;
     env.AOLANGAI_TEST_QUOTA_HANG = marker; // any ask that is made touches the marker, and never answers
@@ -789,6 +789,21 @@ describe("a signal while the quota is being asked", () => {
     expect(row.workerPid).toBeUndefined();
     expect(fs.existsSync(logFile)).toBe(false); // the fake claude was never started
     expect(repos.runs.running()).toEqual([]);
+  });
+
+  it("a named Cursor run whose usage is older than 15 minutes asks agent first (SIGTERM then stops it before agent runs)", async () => {
+    account("u", { name: "Cursor", provider: "cursor" });
+    repos.status.set({ accountId: "u", models: [{ name: "Included", usedPct: 1 }], quotaAt: Date.now() - 16 * 60_000 });
+    const marker = path.join(work, "asking");
+    delete env.AOLANGAI_NO_QUOTA_REFRESH;
+    env.AOLANGAI_TEST_QUOTA_HANG = marker;
+    const s = start(["run", "a job", "--account", "Cursor"]);
+    await until(() => (fs.existsSync(marker) ? true : undefined), 15_000);
+    expect(repos.runs.recent(5)).toEqual([]);
+    s.child.kill("SIGTERM");
+    expect((await s.done).code).toBe(130);
+    expect(repos.runs.get(1)).toMatchObject({ status: "stopped", accountId: "u" });
+    expect(fs.existsSync(path.join(work, "agent-log.json"))).toBe(false);
   });
 
   it("SIGTERM during the ask, then a refusal: exit 2 with the refusal text and no row", async () => {

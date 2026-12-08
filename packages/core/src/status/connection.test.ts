@@ -1,7 +1,7 @@
 import { describe, test, expect, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
-import { AGY_NOT_FOUND, childEnv } from "../accounts/env.js";
+import { AGENT_NOT_FOUND, AGENT_NOT_LOGGED_IN, AGY_NOT_FOUND, childEnv } from "../accounts/env.js";
 import { checkAccount, mergeChecked } from "./connection.js";
 import type { ConnectionState, Account } from "../types.js";
 
@@ -145,5 +145,71 @@ describe("antigravity accounts", () => {
   test("no usage ask wired: an error, never a throw", async () => {
     const status = await checkAccount(gemini, deps({ which: () => "/bin/agy" }).deps);
     expect(status.state).toBe("error");
+  });
+});
+
+describe("cursor accounts", () => {
+  const cursor = account({ provider: "cursor" });
+  // `agent status --format json` as it is printed (the user fields of a logged-in answer replaced).
+  const LOGGED_IN = JSON.stringify({ status: "authenticated", isAuthenticated: true, hasAccessToken: true, hasRefreshToken: true, userInfo: { email: "someone@example.com", userId: 1, firstName: "A", lastName: "B" } }, null, 2);
+  const LOGGED_OUT = JSON.stringify({ status: "unauthenticated", isAuthenticated: false, hasAccessToken: false, hasRefreshToken: false, message: "Not logged in" }, null, 2);
+  const withAgent = (stdout: string, code = 0) => deps({ which: (c) => (c === "agent" ? "/bin/agent" : null), exec: async () => ({ code, stdout }) });
+
+  test("no agent: not installed, and nothing else is looked for", async () => {
+    const asked: string[] = [];
+    const status = await checkAccount(cursor, deps({ which: (c) => (asked.push(c), null) }).deps);
+    expect(status).toMatchObject({ state: "not-installed", detail: AGENT_NOT_FOUND });
+    expect(asked).toEqual(["agent"]);
+  });
+
+  test("runs `agent status --format json` without a Claude config dir or a Cursor key, and a login is connected; the e-mail is never kept", async () => {
+    const saved = { ...process.env };
+    try {
+      Object.assign(process.env, { CURSOR_API_KEY: "k", GROK_BUILD_API_KEY: "g", CURSOR_API_ENDPOINT: "e" });
+      const d = withAgent(LOGGED_IN);
+      const status = await checkAccount({ ...cursor, configDir: "/cfg" }, d.deps);
+      expect(status).toEqual({ state: "connected", detail: "Cursor", checkedAt: expect.any(Number) });
+      expect(JSON.stringify(status)).not.toContain("example.com");
+      expect(d.execCalls[0]).toMatchObject({ cmd: "/bin/agent", args: ["status", "--format", "json"] });
+      for (const k of ["CLAUDE_CONFIG_DIR", "CURSOR_API_KEY", "GROK_BUILD_API_KEY", "CURSOR_API_ENDPOINT"]) expect(d.execCalls[0]!.env[k]).toBeUndefined();
+    } finally {
+      process.env = saved;
+    }
+  });
+
+  test("logged out is not-logged-in, so the lane offers Log in", async () => {
+    expect((await checkAccount(cursor, withAgent(LOGGED_OUT).deps)).state).toBe("not-logged-in");
+  });
+
+  test("the plain text answers are read too", async () => {
+    expect((await checkAccount(cursor, withAgent("Not logged in\n").deps)).state).toBe("not-logged-in");
+    expect((await checkAccount(cursor, withAgent("\u2713 Logged in as someone@example.com\n").deps))).toMatchObject({ state: "connected", detail: "Cursor" });
+  });
+
+  test("anything else is an error that names the command", async () => {
+    for (const out of ["", "oops", JSON.stringify({ status: "weird" }), "[]"]) {
+      expect(await checkAccount(cursor, withAgent(out, 1).deps)).toMatchObject({ state: "error", detail: "Could not read the output of agent status" });
+    }
+  });
+
+  test("an answer that never comes is an error after the limit (15 s by default)", async () => {
+    vi.useFakeTimers();
+    try {
+      const d = { which: () => "/bin/agent", exec: () => new Promise<ExecResult>(() => {}) };
+      const pending = checkAccount(cursor, d);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(await pending).toMatchObject({ state: "error", detail: "agent status did not answer in 15 s" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("a failed start carries its message", async () => {
+    const d = { which: () => "/bin/agent", exec: () => Promise.reject(new Error("spawn EACCES")) };
+    expect(await checkAccount(cursor, d)).toMatchObject({ state: "error", detail: "spawn EACCES" });
+  });
+
+  test("AGENT_NOT_LOGGED_IN is the text the usage ask rejects with", () => {
+    expect(AGENT_NOT_LOGGED_IN).toBe("agent is not logged in");
   });
 });
