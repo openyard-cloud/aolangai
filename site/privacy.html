@@ -88,6 +88,7 @@ footer a { color: var(--text); }
 <h2>What the app and the command keep</h2>
 <ul>
 <li>The data store, <code>~/Library/Application Support/aolangai/aolangai.db</code> (or the path in <code>AOLANGAI_DB</code>): your accounts, the history of delegated runs, and the settings. A run in that history includes the process id, start time, account and host app kind (for example Terminal or Claude desktop) of the Claude Code session that delegated it, when the command could tell; no command line and no environment value is stored with it. The same folder holds <code>profiles/</code>, the config dirs of accounts created with <b>let the app create its own folder (auto)</b>; <code>window-state.json</code>, the window's size and position; <code>quota-probe/</code>, an empty folder used as the working folder when the app asks for quota; and Electron's own files.</li>
+<li>Two empty folders next to the data store: <code>agy-login/</code>, where <b>Log in</b> opens Terminal for a Gemini account, and <code>cursor-probe/</code>, where <code>agent</code> is started to read a Cursor account's usage screen. No project folder is used for either.</li>
 <li>The skill, <code>skills/aolangai/SKILL.md</code>, in <code>~/.claude</code> and in the config dir of each account that has its own.</li>
 <li>The command, <code>~/.local/bin/aolangai</code>, a small shell script that runs the command's code inside <code>aolangai.app</code> (or, when installed from source, in the repository).</li>
 </ul>
