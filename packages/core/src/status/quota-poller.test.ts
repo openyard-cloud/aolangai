@@ -702,6 +702,28 @@ describe("Cursor accounts", () => {
     expect(stored(repos, "c")!.connection).toBeUndefined();
   });
 
+  test("on-demand on and Included at 100 %: a run's rate-limit error does not block until the monthly reset (the usual 60 minutes), and a good read frees it", async () => {
+    const repos = cursorRepos();
+    const a = repos.accounts.get("u")!;
+    const onDemandFull = PANEL.replace("Included        1% used", "Included        100% used").replace("Disabled", "Enabled");
+    const read = await refreshQuota(repos, async () => onDemandFull, a, () => NOW);
+    expect(read.limit).toBeUndefined();
+    expect(read.onDemand).toBe(true);
+    markLimited(repos, "u", "429 Too Many Requests", NOW + 1);
+    expect(stored(repos, "u")!.limit).toEqual({ message: "429 Too Many Requests", at: NOW + 1 }); // no `until` from the full Included window
+    // an until that is set (as before the fix, or by another message) is cleared by the next panel read that is not blocked
+    repos.status.set({ ...stored(repos, "u")!, limit: { message: "429", until: JAN7, at: NOW + 1 } });
+    const after = await refreshQuota(repos, async () => onDemandFull, a, () => NOW + 2);
+    expect(after.limit).toBeUndefined();
+  });
+
+  test("on-demand off and Included at 100 %: a limited run still waits for the reset", async () => {
+    const repos = cursorRepos();
+    await refreshQuota(repos, async () => PANEL.replace("Included        1% used", "Included        100% used"), repos.accounts.get("u")!, () => NOW);
+    markLimited(repos, "u", "429 Too Many Requests", NOW + 1);
+    expect(stored(repos, "u")!.limit).toMatchObject({ until: JAN7 });
+  });
+
   test("the ask has 45 s (it starts agent's screen), not the 15 s of the others", async () => {
     expect(CURSOR_POLL_TIMEOUT_MS).toBe(45_000);
     const repos = cursorRepos();

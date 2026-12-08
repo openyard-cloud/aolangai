@@ -52,7 +52,7 @@ function snapshotOf(cli: Cli, res: unknown): (QuotaSnapshot & { onDemand?: boole
  *
  * Limit bookkeeping: a full window in the answer sets `limit`. An answer with no full window removes a limit that came
  * from a full window (its `at` equals `quotaAt`: only a poll writes both), or one with no `until` or whose `until` has
- * passed. A limit set by `markLimited` with a future `until` stays: the run's own error is stronger evidence than a poll.
+ * passed; a Cursor answer that is not blocked removes any limit. A limit set by `markLimited` with a future `until` stays: the run's own error is stronger evidence than a poll.
  */
 export async function refreshQuota(repos: Repos, fetch: UsageFetch, a: Account, now: () => number = Date.now, signal?: AbortSignal): Promise<AccountStatus> {
   const current = () => repos.status.get(a.id) ?? { accountId: a.id };
@@ -111,7 +111,8 @@ export async function refreshQuota(repos: Repos, fetch: UsageFetch, a: Account, 
     if (snap.blocked) {
       const { message, model, until } = snap.blocked;
       next.limit = { message, ...(model ? { model } : {}), ...(until !== undefined ? { until } : {}), at };
-    } else if (next.limit && (next.limit.at === status.quotaAt || next.limit.until === undefined || next.limit.until <= at)) {
+    } else if (next.limit && (cli === "agent" || next.limit.at === status.quotaAt || next.limit.until === undefined || next.limit.until <= at)) {
+      // A panel read that is not blocked frees a Cursor account even from a limit a run set: the panel is the whole truth there.
       delete next.limit;
     }
     // A login made outside the app shows up here before anyone re-checks the connection.
@@ -136,12 +137,18 @@ export async function refreshStale(repos: Repos, fetch: UsageFetch, accounts: Ac
   }
 }
 
-/** Marks the account blocked after a run hit a limit; `until` from the text, else the latest reset among full windows. */
+/**
+ * Marks the account blocked after a run hit a limit; `until` from the text, else the latest reset among full windows.
+ * Not for a Cursor account with on-demand billing on: its full Included window does not block it, so the end is unknown
+ * (the usual 60 minutes) rather than the monthly reset.
+ */
 export function markLimited(repos: Repos, accountId: string, message: string, now: number): void {
   const status: AccountStatus = repos.status.get(accountId) ?? { accountId };
   const parsed = parseLimitMessage(message, now);
   let until = parsed.until;
-  if (until === undefined) {
+  const account = repos.accounts.get(accountId);
+  const overIncluded = account !== undefined && providerInfo(account).cli === "agent" && status.onDemand === true;
+  if (until === undefined && !overIncluded) {
     const full = [status.fiveHour, status.sevenDay, ...(status.models ?? [])].flatMap((w) => (w && w.usedPct >= 100 && w.resetsAt !== undefined ? [w.resetsAt] : []));
     if (full.length) until = Math.max(...full);
   }
