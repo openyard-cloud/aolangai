@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import { AGY_NOT_LOGGED_IN, childEnv } from "../accounts/env.js";
-import { providerOf, type Provider } from "../types.js";
+import { PROVIDERS, providerInfo } from "../providers.js";
+import type { Provider } from "../types.js";
 import type { UsageFetch } from "./usage-fetcher.js";
 
 export const AGY_USAGE_ARGS = ["--output-format", "json", "-p", "/usage"];
@@ -107,11 +108,11 @@ function authFailed(out: string): boolean {
 export type ProviderFetch = UsageFetch & { has(provider: Provider): boolean };
 
 /** One quota ask for every account: each goes to the CLI of its provider; a CLI that is not installed rejects by name. */
-export function createProviderFetch(f: { claude?: UsageFetch; agy?: UsageFetch }): ProviderFetch {
+export function createProviderFetch(f: { claude?: UsageFetch; agy?: UsageFetch; agent?: UsageFetch }): ProviderFetch {
   const fetch: UsageFetch = (account, signal) => {
-    const antigravity = providerOf(account) === "antigravity";
-    const ask = antigravity ? f.agy : f.claude;
-    return ask ? ask(account, signal) : Promise.reject(new Error(`${antigravity ? "agy" : "claude"} not installed`));
+    const { cli } = providerInfo(account);
+    const ask = f[cli];
+    return ask ? ask(account, signal) : Promise.reject(new Error(`${cli} not installed`));
   };
-  return Object.assign(fetch, { has: (provider: Provider) => (provider === "antigravity" ? f.agy : f.claude) !== undefined });
+  return Object.assign(fetch, { has: (provider: Provider) => f[PROVIDERS[provider].cli] !== undefined });
 }

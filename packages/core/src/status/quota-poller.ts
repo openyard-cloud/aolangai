@@ -1,5 +1,6 @@
 import { AGY_NOT_LOGGED_IN } from "../accounts/env.js";
 import type { Repos } from "../store/repos.js";
+import { providerInfo } from "../providers.js";
 import { providerOf, type Provider, type Account, type AccountLimit, type AccountStatus } from "../types.js";
 import { parseLimitMessage, quotaFromAgyUsage, quotaFromUsageResponse } from "./quota.js";
 import type { UsageFetch } from "./usage-fetcher.js";
@@ -55,8 +56,9 @@ export async function refreshQuota(repos: Repos, fetch: UsageFetch, a: Account, 
   }
   if (signal?.aborted) return current();
 
-  const antigravity = providerOf(a) === "antigravity";
-  const snap = error ? null : antigravity ? quotaFromAgyUsage(res) : quotaFromUsageResponse(res);
+  // The shape of the answer depends on the CLI asked: agy sends its own (Cursor has its own ask in a later task).
+  const agy = providerInfo(a).cli === "agy";
+  const snap = error ? null : agy ? quotaFromAgyUsage(res) : quotaFromUsageResponse(res);
   // An answer with no readable window (the experimental API changed shape) proves nothing about the account.
   const unreadable = snap && !snap.fiveHour && !snap.sevenDay && !snap.models && !snap.blocked;
   const at = now();
@@ -65,8 +67,8 @@ export async function refreshQuota(repos: Repos, fetch: UsageFetch, a: Account, 
   return repos.tx(() => {
     const status = current();
     if (!snap || unreadable) {
-      const pollError = error ?? (snap ? "Could not read the quota numbers" : noNumbers(res, antigravity));
-      const connection = loginWanted && antigravity ? { state: "not-logged-in" as const, detail: AGY_NOT_LOGGED_IN, checkedAt: at } : status.connection;
+      const pollError = error ?? (snap ? "Could not read the quota numbers" : noNumbers(res, agy));
+      const connection = loginWanted && agy ? { state: "not-logged-in" as const, detail: AGY_NOT_LOGGED_IN, checkedAt: at } : status.connection;
       return save(repos, { ...status, ...(connection ? { connection } : {}), pollError, pollErrorAt: at });
     }
 
@@ -164,7 +166,7 @@ export class QuotaPoller {
       // A provider whose CLI is not installed is not asked: that is no error of the account.
       if ((this.fetch as { has?: (p: Provider) => boolean }).has?.(providerOf(a)) === false) continue;
       // agy opens a Google login tab in the browser each time it is asked while logged out: only Check or Log in asks again.
-      if (providerOf(a) === "antigravity" && this.repos.status.get(a.id)?.connection?.state === "not-logged-in") continue;
+      if (providerInfo(a).cli === "agy" && this.repos.status.get(a.id)?.connection?.state === "not-logged-in") continue;
       const ac = new AbortController();
       this.inFlight = ac;
       try {
@@ -182,8 +184,8 @@ export class QuotaPoller {
 }
 
 /** Why an answer had no numbers: one that offers rate limits but sends none comes from an account without a plan. */
-function noNumbers(res: unknown, antigravity: boolean): string {
-  if (antigravity) return "agy gave no quota numbers (not logged in?)";
+function noNumbers(res: unknown, agy: boolean): string {
+  if (agy) return "agy gave no quota numbers (not logged in?)";
   const r = typeof res === "object" && res !== null ? (res as Record<string, unknown>) : {};
   return r.rate_limits_available === true && r.rate_limits === null
     ? "Claude gave no quota numbers for this account (no Claude plan?)"

@@ -1,4 +1,5 @@
-import { providerOf, type ConnectionState, type ConnectionStatus, type Account } from "../types.js";
+import { providerInfo } from "../providers.js";
+import { type ConnectionState, type ConnectionStatus, type Account } from "../types.js";
 import { quotaFromAgyUsage } from "./quota.js";
 import { AGY_NOT_FOUND, AGY_NOT_LOGGED_IN, CLAUDE_NOT_FOUND, childEnv } from "../accounts/env.js";
 
@@ -27,7 +28,9 @@ export function mergeChecked(prev: ConnectionStatus | undefined, checked: Connec
 
 /** Checks whether an account can run, without ever sending a prompt to a model. */
 export async function checkAccount(account: Account, deps: CheckDeps): Promise<ConnectionStatus> {
-  if (providerOf(account) === "antigravity") return checkAgy(account, deps);
+  const { cli } = providerInfo(account);
+  if (cli === "agy") return checkAgy(account, deps);
+  if (cli === "agent") return status("error", "Cursor is not supported yet");
   const claude = deps.which("claude");
   if (!claude) return status("not-installed", CLAUDE_NOT_FOUND);
   const env = childEnv(process.env, account);

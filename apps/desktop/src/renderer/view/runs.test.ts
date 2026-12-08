@@ -110,6 +110,13 @@ test("needsYou: an account with usedPct >= reservePct (the largest number of its
   expect(out[0]).toMatchObject({ kind: "reserve", usedPct: 90, account: { id: "a" } });
 });
 
+test("a Cursor account has no reserve either", () => {
+  const cur = account({ id: "u", name: "Cursor", provider: "cursor", reservePct: 90 });
+  const st = status({ accountId: "u", sevenDay: { usedPct: 97 } });
+  expect(needsYou(appState({ accounts: [cur], statuses: [st] }), NOW)).toEqual([]);
+  expect(reserveWarning(cur, st)).toBeNull();
+});
+
 test("a Gemini account has no reserve: none in Needs you, none in the lane warning", () => {
   const gem = account({ id: "g", name: "Gemini", provider: "antigravity", reservePct: 90 });
   const st = status({ accountId: "g", sevenDay: { usedPct: 97 } });

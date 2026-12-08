@@ -1,7 +1,7 @@
 // Everything the command prints, as pure functions. Lines starting with `[aolangai]` go to stderr; stdout is only the
 // worker's answer (and the denials paragraph) and the output of `status`. Another program reads these strings.
 import path from "node:path";
-import { limitedUntil, providerOf, usedPct, type Account, type AccountStatus, type Exclusion, type Limits, type Provider, type QuotaWindow, type RefuseCode, type Run } from "@aolangai/core";
+import { PROVIDERS, limitedUntil, providerOf, usedPct, type Account, type AccountStatus, type Exclusion, type Limits, type Provider, type QuotaWindow, type RefuseCode, type Run } from "@aolangai/core";
 
 export const PREFIX = "[aolangai] ";
 
@@ -94,7 +94,7 @@ function exclusionText(e: Exclusion, detail: AccountDetail, now: number): string
     case "named-only":
       return "only when named (--account)";
     case "not-installed":
-      return `${detail.provider === "antigravity" ? "agy" : "claude"} not installed`;
+      return `${PROVIDERS[detail.provider].cli} not installed`;
   }
 }
 
@@ -194,6 +194,9 @@ export function statusReport(accounts: Account[], statuses: AccountStatus[], run
   };
 }
 
+/** " (Gemini)", " (Cursor)": what marks a non-Claude account after its name. */
+const shortSuffix = (p: Provider): string => (PROVIDERS[p].short ? ` (${PROVIDERS[p].short})` : "");
+
 const pct = (w: { usedPct: number }) => `${Math.round(w.usedPct)}%`;
 
 /** `status` lines: one per account, then one per running run. */
@@ -206,7 +209,7 @@ export function statusText(report: StatusReport, now: number): string[] {
       ...a.models.map((m) => `${oneLine(m.name)} ${pct(m)}`),
     ].filter((x): x is string => x !== undefined);
     const fields = [
-      oneLine(a.name) + (a.provider === "antigravity" ? " (Gemini)" : ""),
+      oneLine(a.name) + shortSuffix(a.provider),
       a.accepting ? "accepting" : "not accepting",
       // Without a plan, the numbers kept from before say nothing about the account.
       ...(a.cannotRun === "no-plan" ? [] : [quota.length > 0 ? quota.join(" · ") : "no data yet"]),

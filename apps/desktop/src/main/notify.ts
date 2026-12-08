@@ -1,4 +1,4 @@
-import { limitedUntil, providerOf, usedPct, type AccountStatus, type Run } from "@aolangai/core";
+import { limitedUntil, providerInfo, usedPct, type AccountStatus, type Run } from "@aolangai/core";
 import type { AppState } from "../shared/api.js";
 
 export interface Notice {
@@ -43,7 +43,7 @@ export function noticesFor(prev: AppState, next: AppState): Notice[] {
     if (n) out.push(n);
   }
   for (const a of next.accounts) {
-    if (providerOf(a) === "antigravity") continue;
+    if (!providerInfo(a).reserve) continue; // named-only accounts have no reserve
     const was = usedPct(statusOf(prev, a.id));
     const now = usedPct(statusOf(next, a.id));
     if (was !== undefined && now !== undefined && was < a.reservePct && now >= a.reservePct) {

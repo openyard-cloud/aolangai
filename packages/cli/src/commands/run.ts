@@ -10,6 +10,7 @@ import {
   createUsageFetcher,
   dispatch,
   findExecutable,
+  providerInfo,
   providerOf,
   processStart,
   usedPct,
@@ -113,15 +114,16 @@ function callerFor(o: RunOptions, c: RunContext): Caller | undefined {
 }
 
 /**
- * The account a run is for. A named account wins. A retry of a Gemini run stays on the Gemini account: Gemini is used only
- * when named, so the retry counts as named (no failover). A retry of a Claude run is left unnamed and never goes to Gemini.
+ * The account a run is for. A named account wins. A retry of a run on a named-only account (Gemini, Cursor) stays on it:
+ * it is used only when named, so the retry counts as named (no failover). A retry of a Claude run is left unnamed and
+ * never goes to a named-only account.
  */
 function accountFor(o: RunOptions, c: RunContext): string | undefined {
   if (o.account !== undefined || o.retryOf === undefined) return o.account;
   try {
     const earlier = c.repos.runs.get(o.retryOf);
     const account = earlier ? c.repos.accounts.get(earlier.accountId) : undefined;
-    return account && providerOf(account) === "antigravity" ? account.name : undefined;
+    return account && providerInfo(account).namedOnly ? account.name : undefined;
   } catch {
     return undefined;
   }

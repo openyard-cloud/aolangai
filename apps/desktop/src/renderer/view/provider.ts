@@ -1,4 +1,4 @@
-import type { Account, Provider } from "@aolangai/core";
+import type { Account, Provider, ProviderInfo } from "@aolangai/core";
 
 /**
  * An account's provider; an account saved before providers existed is Claude. Same rule as core's `providerOf`,
@@ -6,3 +6,38 @@ import type { Account, Provider } from "@aolangai/core";
  * keeps the two in step.
  */
 export const providerOf = (a: Pick<Account, "provider">): Provider => a.provider ?? "claude";
+
+/** Core's provider table (packages/core/src/providers.ts), copied for the same reason; provider.test.ts asserts they are equal. */
+export const PROVIDERS: Record<Provider, ProviderInfo> = {
+  claude: {
+    label: "Claude Code",
+    cli: "claude",
+    namedOnly: false,
+    claudeConfigDir: true,
+    reserve: true,
+    modes: ["acceptEdits", "auto", "default", "plan", "bypassPermissions", "dontAsk"],
+    modelPlaceholder: "",
+  },
+  antigravity: {
+    label: "Gemini (Antigravity)",
+    short: "Gemini",
+    cli: "agy",
+    namedOnly: true,
+    claudeConfigDir: false,
+    reserve: false,
+    modes: ["", "accept-edits", "auto"],
+    modelPlaceholder: "gemini-4-hydrogen-high",
+  },
+  cursor: {
+    label: "Cursor",
+    short: "Cursor",
+    cli: "agent",
+    namedOnly: true,
+    claudeConfigDir: false,
+    reserve: false,
+    modes: null,
+    modelPlaceholder: "auto",
+  },
+};
+
+export const providerInfo = (a: Pick<Account, "provider">): ProviderInfo => PROVIDERS[providerOf(a)];

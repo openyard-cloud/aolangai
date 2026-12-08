@@ -1,5 +1,5 @@
 import type { Account, Provider } from "@aolangai/core";
-import { providerOf } from "../view/provider.js";
+import { PROVIDERS, providerInfo, providerOf } from "../view/provider.js";
 import { AUTO_CONFIG_DIR } from "../../shared/api.js";
 
 export type ConfigChoice = "default" | "auto" | "path";
@@ -44,13 +44,13 @@ export function accountFromDraft(d: AccountDraft, existing: Account | undefined)
   const errors: Partial<Record<DraftKey, string>> = {};
   const name = d.name.trim();
   if (name === "") errors.name = "The account needs a name";
-  // A Gemini account has no reserve (it runs only when named, which skips it): the field is hidden and never checked.
-  const gemini = d.provider === "antigravity";
-  const reserve = gemini ? (existing?.reservePct ?? 90) : d.reservePct.trim() === "" ? Number.NaN : Number(d.reservePct);
+  // A named-only account has no reserve (it runs only when named, which skips it): the field is hidden and never checked.
+  const info = PROVIDERS[d.provider];
+  const reserve = !info.reserve ? (existing?.reservePct ?? 90) : d.reservePct.trim() === "" ? Number.NaN : Number(d.reservePct);
   if (!Number.isInteger(reserve) || reserve < 0 || reserve > 100) errors.reservePct = "The reserve must be a whole number from 0 to 100";
   let configDir: string | undefined;
-  // A Gemini account has no config dir: agy keeps its own login, so what the Claude fields hold is ignored.
-  if (d.provider === "antigravity") {
+  // Such an account has no config dir: its CLI keeps its own login, so what the Claude fields hold is ignored.
+  if (!info.claudeConfigDir) {
     configDir = undefined;
   } else if (d.configChoice === "auto") {
     if (existing) errors.configChoice = '"auto" can only be used when creating a new account';
@@ -79,12 +79,7 @@ export function accountFromDraft(d: AccountDraft, existing: Account | undefined)
 }
 
 /** The Provider select: the value stored on the account and the name the owner sees. */
-export const PROVIDER_OPTIONS: [Provider, string][] = [
-  ["claude", "Claude Code"],
-  ["antigravity", "Gemini (Antigravity)"],
-];
-/** The model field's example for each provider. */
-export const MODEL_PLACEHOLDER: Record<Provider, string> = { claude: "", antigravity: "gemini-4-hydrogen-high" };
+export const PROVIDER_OPTIONS: [Provider, string][] = (["claude", "antigravity"] as const).map((p) => [p, PROVIDERS[p].label]);
 
 const PERMISSION_MODES: [string, string][] = [
   ["", "app default (acceptEdits)"],
@@ -97,8 +92,9 @@ const AGY_MODES: [string, string][] = [
   ["", "accept-edits (default)"],
   ["auto", "auto"],
 ];
-/** Options of the permission-mode select; a stored value that is not one of the fixed modes is listed too, so the select shows the truth. */
+/** Options of the permission-mode select (none for a provider without modes); a stored value that is not one of the fixed modes is listed too, so the select shows the truth. */
 export function permissionOptions(current: string, provider: Provider = "claude"): [string, string][] {
+  if (PROVIDERS[provider].modes === null) return [];
   const fixed = provider === "antigravity" ? AGY_MODES : PERMISSION_MODES;
   const stored = current.trim();
   return stored === "" || fixed.some(([v]) => v === stored) ? fixed : [...fixed, [stored, `${stored} (stored value)`]];

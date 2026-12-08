@@ -165,4 +165,12 @@ describe("createProviderFetch", () => {
     await expect(createProviderFetch({ claude })(account, sig)).rejects.toThrow("agy not installed");
     await expect(createProviderFetch({ agy })({ ...account, provider: "claude" }, sig)).rejects.toThrow("claude not installed");
   });
+
+  it("a Cursor account goes to agent; without it the ask rejects by name and the poller is told to skip it", async () => {
+    const cursor = { ...account, provider: "cursor" as const };
+    await expect(createProviderFetch({ claude, agy })(cursor, sig)).rejects.toThrow("agent not installed");
+    expect(createProviderFetch({ claude, agy }).has("cursor")).toBe(false);
+    await expect(createProviderFetch({ agent: async () => "agent" })(cursor, sig)).resolves.toBe("agent");
+    expect(createProviderFetch({ agent: async () => "agent" }).has("cursor")).toBe(true);
+  });
 });

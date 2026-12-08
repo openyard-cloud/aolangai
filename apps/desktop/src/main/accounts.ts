@@ -1,5 +1,5 @@
 import path from "node:path";
-import { normalizeConfigDir, providerOf, type Account } from "@aolangai/core";
+import { PROVIDERS, normalizeConfigDir, providerOf, type Account } from "@aolangai/core";
 
 export { normalizeConfigDir };
 
@@ -7,10 +7,6 @@ const DEFAULT_RESERVE_PCT = 90;
 const HOME_PREFIX = /^~(\/|$)/;
 
 const isAbsoluteOrHome = (p: string) => path.isAbsolute(p) || HOME_PREFIX.test(p);
-
-/** The worker permission modes Claude Code takes (empty = the app default), and the ones `agy --mode` takes for a worker (`plan` is only for read-only runs). */
-const CLAUDE_MODES = ["acceptEdits", "auto", "default", "plan", "bypassPermissions", "dontAsk"];
-const AGY_MODES = ["accept-edits", "auto"];
 
 export type AccountInput = Omit<Account, "id"> & { id?: string };
 
@@ -35,25 +31,27 @@ export function cleanAccount(input: AccountInput, others: Account[], existing?: 
   }
 
   const provider = providerOf(input);
-  const antigravity = provider === "antigravity";
-  if (antigravity && others.some((o) => providerOf(o) === "antigravity")) throw new Error("Only one Gemini account is supported");
+  const info = PROVIDERS[provider];
+  // A provider with no Claude config dir keeps one login of its own (agy, agent), so it has one account.
+  if (!info.claudeConfigDir && others.some((o) => providerOf(o) === provider)) throw new Error(`Only one ${info.short ?? info.label} account is supported`);
 
-  // agy keeps its own login, so a Gemini account has no config dir and cannot clash on one.
+  // Such an account has no config dir and cannot clash on one.
   let configDir: string | undefined;
-  if (!antigravity) {
+  if (info.claudeConfigDir) {
     configDir = input.configDir?.trim() || undefined;
     if (configDir !== undefined && !isAbsoluteOrHome(configDir)) {
       throw new Error("The config dir must be left empty or be a full path (starting with / or ~)");
     }
     const dir = normalizeConfigDir(configDir);
-    const clash = others.find((o) => providerOf(o) === "claude" && normalizeConfigDir(o.configDir) === dir);
+    const clash = others.find((o) => PROVIDERS[providerOf(o)].claudeConfigDir && normalizeConfigDir(o.configDir) === dir);
     if (clash) throw new Error(`Account "${clash.name}" already uses this config dir`);
   }
 
   const model = input.model?.trim() || undefined;
   const permissionMode = input.permissionMode?.trim() || undefined;
-  if (permissionMode !== undefined && permissionMode !== existing?.permissionMode?.trim() && !(antigravity ? AGY_MODES : CLAUDE_MODES).includes(permissionMode)) {
-    throw new Error(`The permission mode "${permissionMode}" is not one of: ${(antigravity ? AGY_MODES : CLAUDE_MODES).join(", ")}`);
+  if (permissionMode !== undefined && permissionMode !== existing?.permissionMode?.trim()) {
+    if (info.modes === null) throw new Error(`${info.label} has no permission mode to choose`);
+    if (!info.modes.includes(permissionMode)) throw new Error(`The permission mode "${permissionMode}" is not one of: ${info.modes.filter(Boolean).join(", ")}`);
   }
   return {
     name,

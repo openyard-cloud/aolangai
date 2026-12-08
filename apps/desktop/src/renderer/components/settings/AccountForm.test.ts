@@ -26,3 +26,12 @@ test("the Reserve field is shown for a Claude account and hidden for a Gemini on
   expect(g).not.toContain("Reserve (%)");
   expect(g).toContain("Worker permission mode");
 });
+
+test("a Cursor account has no config dir, reserve or permission mode to edit", () => {
+  const h = html({ existing: account({ id: "u", name: "Cursor", provider: "cursor" }) });
+  expect(h).not.toContain("Reserve (%)");
+  expect(h).not.toContain("Worker permission mode");
+  expect(h).not.toContain("Claude Code config dir");
+  expect(h).toContain("Cursor works through agent");
+  expect(h).toContain('placeholder="auto"');
+});

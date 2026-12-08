@@ -1,4 +1,5 @@
 export * from "./types.js";
+export { PROVIDERS, providerInfo, type ProviderInfo } from "./providers.js";
 export { openDb, type Db } from "./store/db.js";
 export { createRepos, type Repos } from "./store/repos.js";
 export { AGY_NOT_FOUND, AGY_NOT_LOGGED_IN, applyClaudeConfigDir, CLAUDE_NOT_FOUND, childEnv, findExecutable, expandHome } from "./accounts/env.js";

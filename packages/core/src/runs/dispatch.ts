@@ -4,7 +4,8 @@ import { folderAllowed, selectAccount, usedPct, type Candidate, type Exclusion }
 import { canonicalPath } from "../guards/paths.js";
 import { markLimited, refreshStale, type UsageFetch } from "../status/quota-poller.js";
 import type { Repos } from "../store/repos.js";
-import { providerOf, type Account, type AccountStatus, type Caller, type ConnectionState, type Limits, type Run } from "../types.js";
+import { providerInfo } from "../providers.js";
+import type { Account, AccountStatus, Caller, ConnectionState, Limits, Run } from "../types.js";
 import { runAgy } from "./agy-run.js";
 import { NEST_ENV, runClaude } from "./claude-run.js";
 import { processStart, sweepDeadRuns, type ControlOptions } from "./control.js";
@@ -30,7 +31,7 @@ export interface DispatchRequest {
 export interface DispatchDeps {
   repos: Repos;
   /** Where each worker command is; a provider without a path is not installed and its accounts cannot take a run. */
-  paths: { claude?: string; agy?: string };
+  paths: { claude?: string; agy?: string; agent?: string };
   /** Asks an account for its quota; without it the stored numbers are used as they are. */
   fetch?: UsageFetch;
   env: NodeJS.ProcessEnv;
@@ -113,8 +114,10 @@ export async function dispatch(deps: DispatchDeps, req: DispatchRequest): Promis
       },
     };
     const exe = pathFor(deps, account);
-    if (!exe) throw new Error(`The ${providerOf(account) === "antigravity" ? "agy" : "claude"} command was not given to dispatch`);
-    const outcome = providerOf(account) === "antigravity" ? await runAgy({ ...base, agyPath: exe }) : await runClaude({ ...base, claudePath: exe });
+    const { cli } = providerInfo(account);
+    if (!exe) throw new Error(`The ${cli} command was not given to dispatch`);
+    if (cli === "agent") throw new Error("Cursor is not supported yet");
+    const outcome = cli === "agy" ? await runAgy({ ...base, agyPath: exe }) : await runClaude({ ...base, claudePath: exe });
     recordOutcome(deps, run.id, account, outcome);
   } catch (e) {
     recordCrash(deps, run, e);
@@ -127,7 +130,7 @@ export async function dispatch(deps: DispatchDeps, req: DispatchRequest): Promis
 }
 
 /** The command that runs this account's worker, when it is installed. */
-const pathFor = (deps: DispatchDeps, account: Account): string | undefined => (providerOf(account) === "antigravity" ? deps.paths.agy : deps.paths.claude);
+const pathFor = (deps: DispatchDeps, account: Account): string | undefined => deps.paths[providerInfo(account).cli];
 
 /** Canonical folder (`~` expanded, symlinks resolved, no trailing slash); refuses a missing folder or a file. */
 function folderOf(input: string): string {
@@ -266,6 +269,18 @@ function quotaNote(s: AccountStatus | undefined, limits: Limits, now: number): s
   return `Using old quota numbers from ${two(d.getHours())}:${two(d.getMinutes())}`;
 }
 
+/** What a failed run's error says about the account's connection, by the texts of its CLI. */
+function connectionAfterFailure(account: Account, error: string): ConnectionState | undefined {
+  switch (providerInfo(account).cli) {
+    case "agy":
+      return /authentication (required|failed)/i.test(error) ? "not-logged-in" : undefined;
+    case "agent":
+      return undefined; // Cursor's texts are read by its runner (a later task)
+    case "claude":
+      return /not logged in/i.test(error) ? "not-logged-in" : isNoPlanError(error) ? "no-plan" : undefined;
+  }
+}
+
 /** Writes the outcome, and what it says about the account, in one transaction. */
 function recordOutcome(deps: DispatchDeps, runId: number, account: Account, out: WorkerOutcome): void {
   const { repos } = deps;
@@ -286,10 +301,7 @@ function recordOutcome(deps: DispatchDeps, runId: number, account: Account, out:
       case "failed": {
         repos.runs.update(runId, { status: "failed", error: out.error, sessionId, finishedAt: now });
         // Each worker's own texts: Claude Code's mean nothing for agy, and agy's nothing for Claude Code.
-        const state: ConnectionState | undefined =
-          providerOf(account) === "antigravity"
-            ? /authentication (required|failed)/i.test(out.error) ? "not-logged-in" : undefined
-            : /not logged in/i.test(out.error) ? "not-logged-in" : isNoPlanError(out.error) ? "no-plan" : undefined;
+        const state = connectionAfterFailure(account, out.error);
         if (state) {
           // Read now, not before the run: the poller or the app may have written this status meanwhile.
           const current = repos.status.get(accountId) ?? { accountId };

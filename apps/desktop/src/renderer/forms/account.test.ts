@@ -95,3 +95,7 @@ test("permissionOptions by provider: agy offers accept-edits (default) and auto 
   expect(permissionOptions("plan", "antigravity")).toContainEqual(["plan", "plan (stored value)"]);
   expect(permissionOptions("", "claude")).toEqual(permissionOptions(""));
 });
+
+test("permissionOptions: a Cursor account has no mode to choose", () => {
+  expect(permissionOptions("", "cursor")).toEqual([]);
+});
