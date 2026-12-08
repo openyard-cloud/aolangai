@@ -6,6 +6,9 @@ import { cut } from "./tool-text.js";
 // renamed, undocumented): a missing or wrongly typed one is ignored, never thrown on.
 const LIMIT_WORDING = /usage limit|out of (credits|usage)|credits|quota|rate.?limit|\b429\b|upgrade your plan/i;
 
+/** The kind comes from a key of untrusted output: it is cut before it is shown or named in a denial. */
+const KIND_MAX = 40;
+
 type Json = Record<string, unknown>;
 const isObj = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
@@ -18,7 +21,7 @@ function toolCall(msg: Json): { kind: string; call: Json; args: Json } | undefin
   if (!isObj(tc)) return undefined;
   for (const [key, call] of Object.entries(tc)) {
     if (!key.endsWith("ToolCall") || !isObj(call)) continue;
-    return { kind: key.slice(0, -"ToolCall".length), call, args: isObj(call.args) ? call.args : {} };
+    return { kind: cut(key.slice(0, -"ToolCall".length), KIND_MAX), call, args: isObj(call.args) ? call.args : {} };
   }
   return undefined;
 }

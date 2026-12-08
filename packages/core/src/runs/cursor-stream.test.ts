@@ -78,6 +78,18 @@ describe("createCursorStreamReader", () => {
     ]);
   });
 
+  it("an untrusted tool kind is cut to 40 characters, in the progress line and in a denial's name", () => {
+    const kind = "k".repeat(200);
+    const { events, reader } = read([
+      started({ [`${kind}ToolCall`]: { args: { path: "/a" } } }),
+      completed({ [`${kind}ToolCall`]: { args: { path: "/a" }, result: { rejected: { reason: "no" } } } }),
+      resultLine(),
+    ]);
+    const cutKind = `${"k".repeat(39)}…`;
+    expect(events.map((e) => e.text)).toEqual([`${cutKind}(/a)`]);
+    expect(reader.result()).toMatchObject({ kind: "done", denials: [`K${"k".repeat(38)}…(/a)`] });
+  });
+
   it("shows a tool once, when it starts, not when it completes", () => {
     const { events } = read([started({ editToolCall: { args: { path: "/a" } } }), completed({ editToolCall: { args: { path: "/a" }, result: { success: {} } } })]);
     expect(events).toHaveLength(1);
