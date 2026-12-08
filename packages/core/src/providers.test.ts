@@ -12,7 +12,7 @@ test("the table holds today's Claude and Gemini rules and Cursor's", () => {
   });
   expect(PROVIDERS.cursor).toEqual({
     label: "Cursor", short: "Cursor", cli: "agent", namedOnly: true, claudeConfigDir: false, reserve: false,
-    modes: null, modelPlaceholder: "auto",
+    modes: null, modelPlaceholder: "auto", askEveryMs: 15 * 60_000,
   });
 });
 

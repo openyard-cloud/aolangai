@@ -1,6 +1,6 @@
 import { AGENT_NOT_LOGGED_IN, AGY_NOT_LOGGED_IN } from "../accounts/env.js";
 import type { Repos } from "../store/repos.js";
-import { providerInfo, type ProviderInfo } from "../providers.js";
+import { CURSOR_ASK_EVERY_MS, providerInfo, type ProviderInfo } from "../providers.js";
 import { canAsk } from "./agy-usage.js";
 import type { Account, AccountLimit, AccountStatus } from "../types.js";
 import { parseLimitMessage, quotaFromAgyUsage, quotaFromCursorUsage, quotaFromUsageResponse, type QuotaSnapshot } from "./quota.js";
@@ -12,8 +12,7 @@ export const POLL_INTERVAL_MS = 60_000;
 export const POLL_TIMEOUT_MS = 15_000;
 /** An account whose ask failed (e.g. not logged in) is asked again by the poller only after this long. */
 export const POLL_BACKOFF_MS = 5 * 60_000;
-/** A Cursor ask starts agent's screen (some seconds): the poller and a run ask at most this often, a failed ask included. */
-export const CURSOR_ASK_EVERY_MS = 15 * 60_000;
+export { CURSOR_ASK_EVERY_MS };
 /** How long a Cursor ask may take (the reader gives up after 30 s by itself). */
 export const CURSOR_POLL_TIMEOUT_MS = 45_000;
 const ERROR_CAP = 120;
@@ -29,7 +28,7 @@ type Cli = ProviderInfo["cli"];
 const NOT_LOGGED_IN: Partial<Record<Cli, string>> = { agy: AGY_NOT_LOGGED_IN, agent: AGENT_NOT_LOGGED_IN };
 
 /** The least time between two asks for this account (0: no minimum), counted from the last answer or failure. */
-const askEveryMs = (a: Account) => (providerInfo(a).cli === "agent" ? CURSOR_ASK_EVERY_MS : 0);
+const askEveryMs = (a: Account) => providerInfo(a).askEveryMs ?? 0;
 
 /** Whether the account was asked (answer or failure) less than its minimum time ago. */
 function askedRecently(s: AccountStatus | undefined, a: Account, now: number): boolean {

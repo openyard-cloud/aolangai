@@ -775,6 +775,21 @@ describe("dispatch: outcomes", () => {
     expect(asked).toEqual(["a"]);
   });
 
+  it("a Cursor account's numbers are not old until 5 minutes after its 15-minute ask; a Claude account's still are after 2", async () => {
+    addAccount("a");
+    addAccount("c", { name: "Cursor", provider: "cursor" });
+    agentScript({ lines: [cursorInit("s1"), cursorDone("s1")] });
+    repos.status.set({ accountId: "c", fiveHour: { usedPct: 10 }, quotaAt: Date.now() - 18 * MIN }); // asked 18 minutes ago: not asked again (15), not old (20)
+    const ok = await dispatch(deps({ fetch: undefined }), req({ account: "Cursor" }));
+    expect(ok.note).toBeUndefined();
+    repos.status.set({ accountId: "c", fiveHour: { usedPct: 10 }, quotaAt: Date.now() - 21 * MIN });
+    const old = await dispatch(deps({ fetch: undefined }), req({ account: "Cursor" }));
+    expect(old.note).toMatch(/^Using old quota numbers from \d\d:\d\d$/);
+    repos.status.set({ accountId: "a", fiveHour: { usedPct: 10 }, quotaAt: Date.now() - 3 * MIN });
+    const claude = await dispatch(deps({ fetch: undefined }), req());
+    expect(claude.note).toMatch(/^Using old quota numbers from /);
+  });
+
   it("notes old numbers of unknown age", async () => {
     addAccount("a");
     repos.status.set({ accountId: "a", fiveHour: { usedPct: 10 } });

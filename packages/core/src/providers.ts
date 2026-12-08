@@ -18,7 +18,12 @@ export interface ProviderInfo {
   modes: readonly string[] | null;
   /** The model field's example. */
   modelPlaceholder: string;
+  /** The least time between two reads of the account's quota (undefined: it is read every poll); its numbers are not old before this plus 5 minutes. */
+  askEveryMs?: number;
 }
+
+/** A Cursor ask starts agent's screen (some seconds): the poller and a run ask at most this often, a failed ask included. */
+export const CURSOR_ASK_EVERY_MS = 15 * 60_000;
 
 export const PROVIDERS: Record<Provider, ProviderInfo> = {
   claude: {
@@ -49,6 +54,7 @@ export const PROVIDERS: Record<Provider, ProviderInfo> = {
     reserve: false,
     modes: null,
     modelPlaceholder: "auto",
+    askEveryMs: CURSOR_ASK_EVERY_MS,
   },
 };
 

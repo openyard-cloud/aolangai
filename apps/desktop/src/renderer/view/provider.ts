@@ -37,6 +37,7 @@ export const PROVIDERS: Record<Provider, ProviderInfo> = {
     reserve: false,
     modes: null,
     modelPlaceholder: "auto",
+    askEveryMs: 15 * 60_000,
   },
 };
 

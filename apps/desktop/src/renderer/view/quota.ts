@@ -61,6 +61,7 @@ export function limitLine(s: AccountStatus): { text: string; title: string } | n
   return { text, title: l.message };
 }
 
-export function isStale(s: AccountStatus, now: number): boolean {
-  return s.quotaAt === undefined || now - s.quotaAt > STALE_MS;
+/** `askEveryMs`: how seldom the account's quota is read (Cursor: 15 minutes); its numbers are old only STALE_MS after that. */
+export function isStale(s: AccountStatus, now: number, askEveryMs = 0): boolean {
+  return s.quotaAt === undefined || now - s.quotaAt > STALE_MS + askEveryMs;
 }

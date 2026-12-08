@@ -41,6 +41,12 @@ test("old numbers are dimmed; a poll error shows a small line with a tooltip", (
   expect(h).toContain('title="Could not get quota: spawn ENOENT"');
 });
 
+test("a Cursor lane (read every 15 minutes) is not dimmed at 12 minutes, and is at 21", () => {
+  const view = (quotaAt: number) => renderToStaticMarkup(createElement(AccountQuota, { status: { ...FRESH, quotaAt }, now: NOW, askEveryMs: 15 * 60_000 }));
+  expect(view(NOW - 12 * 60_000)).not.toContain("stale");
+  expect(view(NOW - 21 * 60_000)).toContain("quota stale");
+});
+
 test("no data yet", () => {
   expect(html(undefined)).toContain("No data yet");
   expect(html({ accountId: "p" })).toContain("No data yet");

@@ -227,7 +227,7 @@ function claim(deps: DispatchDeps, req: DispatchRequest, cwd: string, limits: Li
     primaryWorker: plan.primaryWorker,
     readOnly: req.readOnly === true,
     status: "running",
-    note: joinNotes(sel.note ?? quotaNote(status, limits, now), folderNote(running, cwd)),
+    note: joinNotes(sel.note ?? quotaNote(status, limits, now, sel.account), folderNote(running, cwd)),
     pid: deps.pid,
     pidStart: deps.pidStart,
     retryOf: req.retryOf,
@@ -263,13 +263,16 @@ function joinNotes(...notes: (string | undefined)[]): string | undefined {
   return present.length === 0 ? undefined : present.join(" · ");
 }
 
+const QUOTA_NOTE_MARGIN_MS = 5 * 60_000;
 const NO_NUMBERS = "No quota numbers for this account"; // same words as selectAccount's note
 
 /** Set when the chosen account has no numbers (e.g. --account), or its numbers could not be refreshed in time. */
-function quotaNote(s: AccountStatus | undefined, limits: Limits, now: number): string | undefined {
+function quotaNote(s: AccountStatus | undefined, limits: Limits, now: number, account: Account): string | undefined {
   if (!s || usedPct(s) === undefined) return NO_NUMBERS;
   if (s.quotaAt === undefined) return "Using old quota numbers, age unknown";
-  if (now - s.quotaAt <= limits.quotaStaleMs) return undefined;
+  // An account read only every so often (Cursor) is not old before its next read is due, plus the usual margin.
+  const every = providerInfo(account).askEveryMs;
+  if (now - s.quotaAt <= Math.max(limits.quotaStaleMs, every === undefined ? 0 : every + QUOTA_NOTE_MARGIN_MS)) return undefined;
   const d = new Date(s.quotaAt);
   const two = (n: number) => String(n).padStart(2, "0");
   return `Using old quota numbers from ${two(d.getHours())}:${two(d.getMinutes())}`;

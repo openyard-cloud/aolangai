@@ -40,7 +40,7 @@ export function AccountLane({ lane, now, steps, callerLabel, onToggleAccepting, 
           {info.short && <span className="lane-provider">{info.short}</span>}
           {account.model && <span className="lane-model">{account.model}</span>}
         </div>
-        <AccountQuota status={status} now={now} />
+        <AccountQuota status={status} now={now} askEveryMs={info.askEveryMs} />
         <button type="button" className="small" title={`Open Terminal and run ${cliName} on this account`} onClick={() => onOpenTerminal(account.id)}>
           Open Terminal
         </button>
