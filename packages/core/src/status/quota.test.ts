@@ -1,6 +1,6 @@
 import { describe, test, expect } from "vitest";
 import fs from "node:fs";
-import { parseLimitMessage, quotaFromAgyUsage, quotaFromCursorUsage, quotaFromUsageResponse, screenText } from "./quota.js";
+import { parseLimitMessage, quotaFromAgyUsage, quotaFromCursorUsage, quotaFromKeyInfo, quotaFromUsageResponse, screenText } from "./quota.js";
 
 // Trimmed from a real response (a team account).
 const RESPONSE = {
@@ -243,5 +243,72 @@ describe("quotaFromCursorUsage", () => {
     const snap = quotaFromCursorUsage("Resets Foo 7\nIncluded 3% used\nOn-Demand Maybe", NOW)!;
     expect(snap).toEqual({ models: [{ name: "Included", usedPct: 3 }] });
     expect(quotaFromCursorUsage("Resets Feb 31\nIncluded 3% used", NOW)!.models![0]!.resetsAt).toBeUndefined();
+  });
+});
+
+describe("quotaFromKeyInfo (LiteLLM /key/info)", () => {
+  const KEY_INFO = JSON.parse(fs.readFileSync(new URL("./fixtures/gateway-key-info.json", import.meta.url), "utf8")) as { info: Record<string, unknown> };
+  const WEEK_END = Date.parse("2026-12-13T17:00:00+00:00");
+  const MONTH_END = Date.parse("2026-12-31T17:00:00+00:00");
+  const spent = (week: number, month: number) => ({ ...KEY_INFO, info: { ...KEY_INFO.info, budget_limits_usage: { "7d": { current_spend: week }, "30d": { current_spend: month } } } });
+
+  test("the real answer: 7d is the week, 30d the Month row, with dollars and reset times", () => {
+    expect(quotaFromKeyInfo(KEY_INFO)).toEqual({
+      sevenDay: { usedPct: 0, resetsAt: WEEK_END, spentUsd: 0, budgetUsd: 4 },
+      models: [{ name: "Month", usedPct: 0, resetsAt: MONTH_END, spentUsd: 0, budgetUsd: 10 }],
+    });
+  });
+
+  test("usedPct is spend over the budget; the dollar amounts are kept as sent", () => {
+    const snap = quotaFromKeyInfo(spent(1, 2.5))!;
+    expect(snap.sevenDay).toEqual({ usedPct: 25, resetsAt: WEEK_END, spentUsd: 1, budgetUsd: 4 });
+    expect(snap.models![0]).toEqual({ name: "Month", usedPct: 25, resetsAt: MONTH_END, spentUsd: 2.5, budgetUsd: 10 });
+    expect(snap.blocked).toBeUndefined();
+  });
+
+  test("a spend at the budget blocks the account until that window resets", () => {
+    expect(quotaFromKeyInfo(spent(4, 2))!.blocked).toEqual({ message: "Out of weekly budget", until: WEEK_END });
+    expect(quotaFromKeyInfo(spent(1, 10.5))!.blocked).toEqual({ message: "Out of monthly budget", until: MONTH_END });
+    expect(quotaFromKeyInfo(spent(1, 10.5))!.models![0]!.usedPct).toBe(100); // clamped, the dollars stay
+    expect(quotaFromKeyInfo(spent(1, 10.5))!.models![0]!.spentUsd).toBe(10.5);
+  });
+
+  test("both full: usable again only after the later reset", () => {
+    expect(quotaFromKeyInfo(spent(4, 10))!.blocked).toEqual({ message: "Out of monthly budget", until: MONTH_END });
+  });
+
+  test("one budget only gives one window", () => {
+    const only = (d: string) => ({ info: { budget_limits: [{ budget_duration: d, max_budget: 4, reset_at: "2026-12-13T17:00:00+00:00" }], budget_limits_usage: { [d]: { current_spend: 1 } } } });
+    expect(quotaFromKeyInfo(only("7d"))).toEqual({ sevenDay: { usedPct: 25, resetsAt: WEEK_END, spentUsd: 1, budgetUsd: 4 } });
+    expect(quotaFromKeyInfo(only("30d"))).toEqual({ models: [{ name: "Month", usedPct: 25, resetsAt: WEEK_END, spentUsd: 1, budgetUsd: 4 }] });
+  });
+
+  test("a window with a bad number, a missing usage, no budget or another duration is left out", () => {
+    const withLimits = (limits: unknown[], usage: unknown) => ({ info: { budget_limits: limits, budget_limits_usage: usage } });
+    const l7 = { budget_duration: "7d", max_budget: 4, reset_at: "2026-12-13T17:00:00+00:00" };
+    const l30 = { budget_duration: "30d", max_budget: 10, reset_at: "2026-12-31T17:00:00+00:00" };
+    expect(quotaFromKeyInfo(withLimits([l7, l30], { "7d": { current_spend: "1" }, "30d": { current_spend: 2 } }))!.sevenDay).toBeUndefined();
+    expect(quotaFromKeyInfo(withLimits([l7, l30], { "30d": { current_spend: 2 } }))!.sevenDay).toBeUndefined();
+    expect(quotaFromKeyInfo(withLimits([{ ...l7, max_budget: 0 }, l30], { "7d": { current_spend: 0 }, "30d": { current_spend: 2 } }))!.sevenDay).toBeUndefined();
+    expect(quotaFromKeyInfo(withLimits([{ ...l7, max_budget: null }, l30], { "7d": { current_spend: 0 }, "30d": { current_spend: 2 } }))!.sevenDay).toBeUndefined();
+    expect(quotaFromKeyInfo(withLimits([{ ...l7, budget_duration: "1d" }, l30], { "1d": { current_spend: 0 }, "30d": { current_spend: 2 } }))!.sevenDay).toBeUndefined();
+    expect(quotaFromKeyInfo(withLimits([l7, l30], { "7d": { current_spend: -1 }, "30d": { current_spend: 2 } }))!.sevenDay).toBeUndefined();
+  });
+
+  test("a reset time that cannot be read is left out, the numbers stay and a full window blocks without an end", () => {
+    const snap = quotaFromKeyInfo({ info: { budget_limits: [{ budget_duration: "7d", max_budget: 4, reset_at: "soon" }], budget_limits_usage: { "7d": { current_spend: 4 } } } })!;
+    expect(snap.sevenDay).toEqual({ usedPct: 100, spentUsd: 4, budgetUsd: 4 });
+    expect(snap.blocked).toEqual({ message: "Out of weekly budget" });
+  });
+
+  test.each<[string, unknown]>([
+    ["not an object", "nope"],
+    ["no info", {}],
+    ["no budgets (a key with none)", { info: { budget_limits: [], budget_limits_usage: {} } }],
+    ["budget_limits null", { info: { budget_limits: null } }],
+    ["info an array", { info: [] }],
+    ["null", null],
+  ])("anything else (%s) is null", (_n, v) => {
+    expect(quotaFromKeyInfo(v)).toBeNull();
   });
 });

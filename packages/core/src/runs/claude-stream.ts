@@ -59,7 +59,11 @@ export interface StreamReader {
   succeeded(): boolean;
 }
 
-export function createStreamReader(onEvent?: (e: { kind: "tool" | "text"; text: string }) => void): StreamReader {
+/** What Claude Code names in `apiKeySource` when it runs on the `ANTHROPIC_AUTH_TOKEN` variable, which is how an API gateway account is meant to run. */
+const GATEWAY_KEY_SOURCE = "ANTHROPIC_AUTH_TOKEN";
+
+/** `gateway`: the run is an API gateway account's, so its own auth token variable is the expected key source rather than a foreign login. */
+export function createStreamReader(onEvent?: (e: { kind: "tool" | "text"; text: string }) => void, opts: { gateway?: boolean } = {}): StreamReader {
   let sessionId: string | undefined;
   let foreignKeySource: string | undefined;
   let resultLine: Json | undefined;
@@ -102,7 +106,7 @@ export function createStreamReader(onEvent?: (e: { kind: "tool" | "text"; text: 
     if (!isObj(msg)) return;
     if (msg.type === "system" && msg.subtype === "init") {
       if (typeof msg.session_id === "string" && msg.session_id) sessionId = msg.session_id;
-      if (msg.apiKeySource !== undefined && msg.apiKeySource !== "none") {
+      if (msg.apiKeySource !== undefined && msg.apiKeySource !== "none" && !(opts.gateway === true && msg.apiKeySource === GATEWAY_KEY_SOURCE)) {
         foreignKeySource = cut(typeof msg.apiKeySource === "string" ? msg.apiKeySource : JSON.stringify(msg.apiKeySource), 80);
       }
     } else if (msg.type === "assistant") assistant(msg);

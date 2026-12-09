@@ -173,6 +173,15 @@ describe("createProviderFetch", () => {
     await expect(createProviderFetch({ agent: async () => "agent" })(cursor, sig)).resolves.toBe("agent");
     expect(createProviderFetch({ agent: async () => "agent" }).has("cursor")).toBe(true);
   });
+
+  it("an API gateway account never goes to claude's ask: its own ask, or none (and the poller skips it)", async () => {
+    const gw = { ...account, provider: "gateway" as const };
+    await expect(createProviderFetch({ claude, agy })(gw, sig)).rejects.toThrow("No quota ask for API gateway accounts");
+    expect(createProviderFetch({ claude, agy }).has("gateway")).toBe(false);
+    await expect(createProviderFetch({ claude, gateway: async () => "gateway" })(gw, sig)).resolves.toBe("gateway");
+    expect(createProviderFetch({ gateway: async () => "gateway" }).has("gateway")).toBe(true);
+    await expect(createProviderFetch({ claude, gateway: async () => "gateway" })({ ...gw, provider: "claude" }, sig)).resolves.toBe("claude");
+  });
 });
 
 describe("canAsk", () => {

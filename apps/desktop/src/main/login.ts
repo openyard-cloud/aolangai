@@ -1,4 +1,4 @@
-import { applyClaudeConfigDir } from "@aolangai/core";
+import { KEYCHAIN_ACCOUNT, SECURITY_PATH, applyClaudeConfigDir } from "@aolangai/core";
 import { isTtyName } from "../shared/api.js";
 
 const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
@@ -142,4 +142,40 @@ export function agentStartOsascriptArgs(agentPath: string, cwd: string): string[
 /** osascript arguments that open Terminal in the run's folder and continue its agent session. */
 export function agentResumeOsascriptArgs(agentPath: string, cwd: string, sessionId: string): string[] {
   return terminalArgs(`cd ${shellQuote(cwd)} && ${shellQuote(agentPath)} --resume ${shellQuote(sessionId)}`);
+}
+
+/** What a gateway Terminal needs: the account's profile, gateway address, model and the Keychain service of its key. */
+export interface GatewayTerminal {
+  configDir: string | undefined;
+  baseUrl: string;
+  model: string;
+  service: string;
+}
+
+/**
+ * The gateway environment of an interactive `claude`, written into the shell line (same names as a worker gets). The
+ * token is not here: the shell reads it from the Keychain when it runs the line (`$(security … -w)`), so the key is in
+ * no osascript argument, Terminal history entry or file the app writes.
+ */
+function gatewayEnvPrefix(g: GatewayTerminal): string {
+  const model = shellQuote(g.model);
+  return [
+    `ANTHROPIC_BASE_URL=${shellQuote(g.baseUrl.replace(/\/+$/, ""))}`,
+    `ANTHROPIC_AUTH_TOKEN="$(${SECURITY_PATH} find-generic-password -s ${shellQuote(g.service)} -a ${KEYCHAIN_ACCOUNT} -w)"`,
+    `ANTHROPIC_MODEL=${model}`,
+    `ANTHROPIC_SMALL_FAST_MODEL=${model}`,
+    `ANTHROPIC_DEFAULT_HAIKU_MODEL=${model}`,
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
+    "",
+  ].join(" ") + configEnvPrefix(g.configDir);
+}
+
+/** osascript arguments that open Terminal in `cwd` and start an interactive claude on an API gateway account. */
+export function gatewayStartOsascriptArgs(g: GatewayTerminal, claudePath: string, cwd: string): string[] {
+  return terminalArgs(`cd ${shellQuote(cwd)} && ${gatewayEnvPrefix(g)}${shellQuote(claudePath)}`);
+}
+
+/** osascript arguments that open Terminal in the run's folder and resume its session on an API gateway account. */
+export function gatewayResumeOsascriptArgs(g: GatewayTerminal, claudePath: string, cwd: string, sessionId: string): string[] {
+  return terminalArgs(`cd ${shellQuote(cwd)} && ${gatewayEnvPrefix(g)}${shellQuote(claudePath)} --resume ${shellQuote(sessionId)}`);
 }

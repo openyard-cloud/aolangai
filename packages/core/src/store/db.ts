@@ -96,8 +96,10 @@ export const MIGRATIONS: string[] = [
    ALTER TABLE runs ADD COLUMN caller_kind TEXT; ALTER TABLE runs ADD COLUMN caller_account_id TEXT;`,
   // 8: when the owner hid a finished run from its lane; the row stays.
   `ALTER TABLE runs ADD COLUMN hidden_at INTEGER;`,
-  // 9: which CLI runs the account (claude; antigravity for Gemini through agy; cursor for Cursor CLI `agent`; plain text, so a new provider needs no migration).
+  // 9: which CLI runs the account (claude; antigravity for Gemini through agy; cursor for Cursor CLI `agent`; gateway for Claude Code against an API gateway; plain text, so a new provider needs no migration).
   `ALTER TABLE accounts ADD COLUMN provider TEXT NOT NULL DEFAULT 'claude';`,
+  // 10: the gateway's root URL of an API gateway account (its key is in the Keychain, never in the database).
+  `ALTER TABLE accounts ADD COLUMN base_url TEXT;`,
 ];
 
 /** Opens (or creates) the database and brings its schema up to date. Use ":memory:" in tests. */

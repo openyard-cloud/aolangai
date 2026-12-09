@@ -11,13 +11,16 @@ const OWN_HOME: Partial<Record<Provider, string>> = { antigravity: "~/.gemini", 
 
 type Editing = { kind: "new" } | { kind: "edit"; id: string } | null;
 
+/** What the delete confirmation says; an API gateway account also loses its key in the Keychain. */
+export const deleteConfirmText = (a: Account): string => `Delete account "${a.name}"? ${providerOf(a) === "gateway" ? "Its API key is removed from the Keychain. " : ""}Its past runs stay in the history.`;
+
 export function AccountsPane({ accounts, statuses, desktopAccountId, feedback }: { accounts: Account[]; statuses: AccountStatus[]; desktopAccountId: string | undefined; feedback: Feedback }) {
   const [editing, setEditing] = useState<Editing>(null);
   const attempt = (p: Promise<unknown>) => void p.catch(feedback.report);
   const check = (a: Account) =>
     attempt(api.checkAccount(a.id).then((c) => feedback.notify(`${a.name}: ${connectionLabel(c, providerOf(a))}`)));
   const remove = (a: Account) => {
-    if (window.confirm(`Delete account "${a.name}"? Its past runs stay in the history.`)) attempt(api.deleteAccount(a.id));
+    if (window.confirm(deleteConfirmText(a))) attempt(api.deleteAccount(a.id));
   };
   const existing = editing?.kind === "edit" ? accounts.find((a) => a.id === editing.id) : undefined;
   return (
@@ -29,7 +32,9 @@ export function AccountsPane({ accounts, statuses, desktopAccountId, feedback }:
           <div key={a.id} className="account-row">
             <div className="account-info">
               <div className="cell-name" title={a.name}>{a.name}</div>
-              {!providerInfo(a).claudeConfigDir ? (
+              {providerOf(a) === "gateway" ? (
+                <div className="hint cell-clip" title={a.baseUrl}>{a.baseUrl ?? providerInfo(a).label}</div>
+              ) : !providerInfo(a).claudeConfigDir ? (
                 <div className="hint cell-clip" title={OWN_HOME[providerOf(a)] ? `${cliName(providerOf(a))} keeps its own login and settings in ${OWN_HOME[providerOf(a)]}` : undefined}>{providerInfo(a).label}</div>
               ) : (
                 <div className="hint cell-clip" title={a.configDir ?? "~/.claude"}>{a.configDir ?? "~/.claude (default)"}</div>
@@ -38,7 +43,7 @@ export function AccountsPane({ accounts, statuses, desktopAccountId, feedback }:
             </div>
             <div className="actions">
               <button onClick={() => check(a)}>Check</button>
-              <button onClick={() => attempt(api.loginAccount(a.id))}>Log in</button>
+              {providerOf(a) !== "gateway" && <button onClick={() => attempt(api.loginAccount(a.id))}>Log in</button>}
               <button onClick={() => attempt(api.openAccountSettings(a.id))}>Open settings.json</button>
               <button onClick={() => setEditing({ kind: "edit", id: a.id })}>Edit</button>
               <button className="danger" onClick={() => remove(a)}>Delete</button>

@@ -27,6 +27,9 @@ export function quotaLevel(pct: number): QuotaLevel {
   return pct >= 90 ? "danger" : pct >= 70 ? "warn" : "ok";
 }
 
+/** Dollars for a gateway budget note: two decimals, and `<$0.01` for a spend that is not zero but would round to nothing. */
+const dollars = (usd: number, tiny = false): string => (tiny && usd > 0 && usd < 0.005 ? "<$0.01" : `$${usd.toFixed(2)}`);
+
 const startOfDay = (t: number) => {
   const d = new Date(t);
   return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
@@ -44,11 +47,14 @@ export function quotaRows(s: AccountStatus, now: number): QuotaRow[] {
   const windows = [
     ...(s.fiveHour ? [{ label: "5h", ...s.fiveHour }] : []),
     ...(s.sevenDay ? [{ label: "Week", ...s.sevenDay }] : []),
-    ...(s.models ?? []).map((m) => ({ label: m.name, usedPct: m.usedPct, resetsAt: m.resetsAt })),
+    ...(s.models ?? []).map(({ name, ...w }) => ({ label: name, ...w })),
   ];
   return windows.map((w) => {
     if (w.resetsAt !== undefined && w.resetsAt <= now) return { label: w.label, note: "has reset" };
-    return { label: w.label, pct: w.usedPct, level: quotaLevel(w.usedPct), note: w.resetsAt !== undefined ? `reset ${resetLabel(w.resetsAt, now)}` : "" };
+    const reset = w.resetsAt !== undefined ? `reset ${resetLabel(w.resetsAt, now)}` : "";
+    // An API gateway window has its dollars: "$0.01 / $4.00 · reset Sun 08:00".
+    const money = w.spentUsd !== undefined && w.budgetUsd !== undefined ? `${dollars(w.spentUsd, true)} / ${dollars(w.budgetUsd)}` : "";
+    return { label: w.label, pct: w.usedPct, level: quotaLevel(w.usedPct), note: [money, reset].filter(Boolean).join(" · ") };
   });
 }
 

@@ -110,9 +110,9 @@ test("migration 8 adds hidden_at to runs", () => {
 });
 
 test("migration 9 adds provider to accounts; an older row reads as claude", () => {
-  expect(MIGRATIONS).toHaveLength(9);
+  expect(MIGRATIONS).toHaveLength(10);
   const db = openDb(":memory:");
-  expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 9 });
+  expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 10 });
   const cols = (db.prepare("PRAGMA table_info(accounts)").all() as { name: string }[]).map((c) => c.name);
   expect(cols).toContain("provider");
   db.close();
@@ -125,5 +125,20 @@ test("migration 9 adds provider to accounts; an older row reads as claude", () =
   old.close();
   const upgraded = openDb(file);
   expect(upgraded.prepare("SELECT provider FROM accounts WHERE id = 'a1'").get()).toEqual({ provider: "claude" });
+  upgraded.close();
+});
+
+test("migration 10 adds base_url to accounts; an older row has none", () => {
+  const file = tmpFile();
+  const old = new DatabaseSync(file);
+  for (let v = 0; v < 9; v++) old.exec(MIGRATIONS[v]!);
+  old.exec("PRAGMA user_version = 9");
+  old.exec("INSERT INTO accounts (id, name, accepting, allowed_dirs, reserve_pct, provider) VALUES ('a1', 'A', 1, '[]', 90, 'cursor')");
+  old.close();
+  const upgraded = openDb(file);
+  expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 10 });
+  const cols = (upgraded.prepare("PRAGMA table_info(accounts)").all() as { name: string }[]).map((c) => c.name);
+  expect(cols).toContain("base_url");
+  expect(upgraded.prepare("SELECT provider, base_url FROM accounts WHERE id = 'a1'").get()).toEqual({ provider: "cursor", base_url: null });
   upgraded.close();
 });

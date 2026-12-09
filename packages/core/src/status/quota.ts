@@ -88,6 +88,43 @@ export function quotaFromAgyUsage(res: unknown): QuotaSnapshot | null {
   return out;
 }
 
+const WEEK_BUDGET = "7d";
+const MONTH_BUDGET = "30d";
+
+/**
+ * What a LiteLLM gateway answers on `GET /key/info`: `info.budget_limits[]` (`budget_duration`, `max_budget`, `reset_at`)
+ * and `info.budget_limits_usage.<duration>.current_spend`. The "7d" budget is `sevenDay`, the "30d" one a `models` row
+ * named Month, each with the dollars (`spentUsd`, `budgetUsd`). A spend at the budget blocks the account until that
+ * window resets (the later one when both are full). A key with no usable budget, or any other shape, is null.
+ */
+export function quotaFromKeyInfo(res: unknown): QuotaSnapshot | null {
+  const info = isObject(res) && isObject(res.info) ? res.info : undefined;
+  const limits = info?.budget_limits;
+  if (!info || !Array.isArray(limits)) return null;
+  const usage = isObject(info.budget_limits_usage) ? info.budget_limits_usage : {};
+  const read = (duration: string): QuotaWindow | undefined => {
+    const limit = limits.find((l: unknown) => isObject(l) && l.budget_duration === duration);
+    const used = usage[duration];
+    if (!isObject(limit) || !isObject(used)) return undefined;
+    const max = limit.max_budget;
+    const spent = used.current_spend;
+    if (typeof max !== "number" || !Number.isFinite(max) || max <= 0 || typeof spent !== "number" || !Number.isFinite(spent) || spent < 0) return undefined;
+    const w = windowOf(clampPct((spent / max) * 100), optMs(isoMs(limit.reset_at)));
+    return w && { ...w, spentUsd: spent, budgetUsd: max };
+  };
+  const week = read(WEEK_BUDGET);
+  const month = read(MONTH_BUDGET);
+  if (!week && !month) return null;
+  const out: QuotaSnapshot = {};
+  if (week) out.sevenDay = week;
+  if (month) out.models = [{ name: "Month", ...month }];
+  const full = [week && { w: week, message: "Out of weekly budget" }, month && { w: month, message: "Out of monthly budget" }].filter((f): f is { w: QuotaWindow; message: string } => !!f && f.w.usedPct >= 100);
+  // Several full windows: usable again only once the last of them resets.
+  const last = full.reduce<(typeof full)[number] | undefined>((a, b) => (!a || (b.w.resetsAt ?? Infinity) > (a.w.resetsAt ?? Infinity) ? b : a), undefined);
+  if (last) out.blocked = { message: last.message, ...(last.w.resetsAt !== undefined ? { until: last.w.resetsAt } : {}) };
+  return out;
+}
+
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
 /**

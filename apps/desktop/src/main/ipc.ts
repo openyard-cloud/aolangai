@@ -6,18 +6,26 @@ import {
   AGENT_NOT_FOUND,
   AGY_NOT_FOUND,
   CLAUDE_NOT_FOUND,
+  KEY_ASCII_ONLY,
+  NO_KEY,
   checkAccount,
   createAgyUsageFetcher,
   createCursorUsageFetcher,
+  createGatewayUsageFetcher,
+  deleteKey,
   mergeChecked,
   expandHome,
   folderAllowed,
   installShim,
   installSkill,
   installStatus,
+  isPrintableAscii,
+  keychainService,
   providerInfo,
   providerOf,
+  readKey,
   refreshQuota,
+  saveKey,
   shimText,
   skillStatus,
   stopAll,
@@ -29,13 +37,15 @@ import {
   type CliRuntime,
   type InstallPaths,
   type InstallStatus,
+  type KeychainOptions,
   type Repos,
   type UsageFetch,
 } from "@aolangai/core";
 import { API_METHODS, AUTO_CONFIG_DIR, DESKTOP_KIND, TERMINAL_KIND, isTtyName, type AppApi, type AppInstallStatus, type AppNotice, type AppState, type OpenSession, type SkillPlace } from "../shared/api.js";
 import { validateLimits } from "../shared/limits.js";
 import { cleanAccount, normalizeConfigDir } from "./accounts.js";
-import { agentLoginOsascriptArgs, agentResumeOsascriptArgs, agentStartOsascriptArgs, agyLoginOsascriptArgs, agyResumeOsascriptArgs, agyStartOsascriptArgs, focusTerminalOsascriptArgs, loginOsascriptArgs, resumeOsascriptArgs, startOsascriptArgs } from "./login.js";
+import { fetchGatewayModels } from "./gateway-models.js";
+import { agentLoginOsascriptArgs, agentResumeOsascriptArgs, agentStartOsascriptArgs, agyLoginOsascriptArgs, agyResumeOsascriptArgs, agyStartOsascriptArgs, focusTerminalOsascriptArgs, gatewayResumeOsascriptArgs, gatewayStartOsascriptArgs, loginOsascriptArgs, resumeOsascriptArgs, startOsascriptArgs, type GatewayTerminal } from "./login.js";
 
 /** The part of a child process the retry needs; a real ChildProcess fits. */
 export interface SpawnedChild {
@@ -91,6 +101,10 @@ export interface ApiDeps {
   emitNotice(notice: AppNotice): void;
   /** Reads a Cursor account's usage; default: agent's /usage panel through `script`, in `<userData>/cursor-probe`. */
   cursorUsage?: UsageFetch;
+  /** Reads an API gateway account's `/key/info`; default: an HTTP ask with the key from the Keychain. */
+  gatewayUsage?: UsageFetch;
+  /** How the API gateway keys are read, saved and removed (the `security` executable and its environment); default: macOS's own. Tests give a fake. */
+  keychain?: KeychainOptions;
 }
 
 export type MainApi = AppApi & {
@@ -112,6 +126,9 @@ const STDERR_KEEP = 4_096;
 const NOTICE_REASON_CAP = 160;
 const CLI_PREFIX = "[aolangai] ";
 const CURSOR_NO_SETTINGS = "Cursor has no settings file yet: run agent once";
+/** What a save is refused with when the gateway address of an account changes and no key is typed with it. */
+export const GATEWAY_KEY_AGAIN = "Enter the API key again when you change the gateway address";
+const GATEWAY_NO_LOGIN = "An API gateway account has no login: its key is set in the account's settings";
 const SESSION_BUSY = "This session has a run in progress, wait until it finishes, then open it";
 
 /** Why the CLI did not run: its last `[aolangai] ` line without the prefix, else how it ended. */
@@ -159,11 +176,11 @@ export function createApi(deps: ApiDeps): MainApi {
       return undefined;
     }
   };
-  /** Where each account's own copy of the skill goes: Claude accounts with a config dir other than ~/.claude, in account order. Gemini accounts have none. */
+  /** Where each account's own copy of the skill goes: accounts whose provider takes the skill (Claude) with a config dir other than ~/.claude, in account order. Gemini, Cursor and API gateway accounts have none. */
   const skillPlaces = (): { account: Account; dir: string; skillDir: string }[] => {
     const home = normalizeConfigDir(undefined);
     return repos.accounts.list().flatMap((account) => {
-      if (!providerInfo(account).claudeConfigDir) return [];
+      if (!providerInfo(account).skill) return [];
       const dir = normalizeConfigDir(account.configDir);
       return dir === home ? [] : [{ account, dir, skillDir: path.join(dir, "skills", "aolangai") }];
     });
@@ -286,6 +303,14 @@ export function createApi(deps: ApiDeps): MainApi {
   const unknownProviderCheck = (account: Account, cli: string) => {
     if (cli === "none") throw new Error(`Unknown provider "${providerOf(account)}"`);
   };
+  const keyOpts = (): KeychainOptions => deps.keychain ?? {};
+  const isGateway = (a: Account) => providerOf(a) === "gateway";
+  /** What a Terminal on a gateway account needs; refused before anything opens when the key is missing (the shell would send an empty token). */
+  const gatewayTerminal = async (account: Account): Promise<GatewayTerminal> => {
+    if (!account.baseUrl || !account.model) throw new Error("This API gateway account needs a base URL and a model");
+    if ((await readKey(keychainService(account), keyOpts())) === undefined) throw new Error(NO_KEY);
+    return { configDir: account.configDir, baseUrl: account.baseUrl, model: account.model, service: keychainService(account) };
+  };
   const profilesRoot = path.join(deps.userData, "profiles");
   /** Only the folders the app made for itself are created; any other Claude config dir is never touched. */
   const ensureProfileDir = (account: Account) => {
@@ -326,54 +351,115 @@ export function createApi(deps: ApiDeps): MainApi {
       return buildState();
     },
 
-    saveAccount: (input) =>
+    saveAccount: (raw) =>
       written(async () => {
-        const saved = repos.tx(() => {
+        // The key is taken out first: nothing below (the store, a message) ever sees it but saveKey.
+        const { apiKey: typedKey, ...input } = raw;
+        if (typedKey !== undefined && typeof typedKey !== "string") throw new Error("Invalid API key");
+        const key = typedKey?.trim() || undefined;
+        // Before anything is stored: a refused key leaves nothing saved, on a new account and on an edit alike.
+        if (key !== undefined && !isPrintableAscii(key)) throw new Error(KEY_ASCII_ONLY);
+        // Checks the input against the store as it is now and says what would be written; writes nothing.
+        const plan = () => {
           const existing = input.id !== undefined ? repos.accounts.get(input.id) : undefined;
           // An id the store does not know is never adopted: the account may have been deleted meanwhile.
           if (input.id !== undefined && !existing) throw new Error("This account no longer exists (it may have just been deleted)");
-          const id = existing?.id ?? randomUUID();
+          const id = existing?.id ?? newId;
           const wantsAuto = input.configDir?.trim() === AUTO_CONFIG_DIR;
           if (wantsAuto && existing) throw new Error(`"${AUTO_CONFIG_DIR}" can only be used when creating a new account`);
           const others = repos.accounts.list().filter((a) => a.id !== id);
           // An input without a provider (an older caller) keeps the stored one; the store does the same on update.
           const withProvider = input.provider === undefined && existing?.provider !== undefined ? { ...input, provider: existing.provider } : input;
-          const cleaned = cleanAccount(wantsAuto && providerInfo(withProvider).claudeConfigDir ? { ...withProvider, configDir: path.join(profilesRoot, id) } : withProvider, others, existing);
+          // An API gateway account lives in the app's own profile folder, whatever the caller sent (it has no config dir field).
+          const ownProfile = providerOf(withProvider) === "gateway" || (wantsAuto && providerInfo(withProvider).claudeConfigDir);
+          const cleaned = cleanAccount(ownProfile ? { ...withProvider, configDir: path.join(profilesRoot, id) } : withProvider, others, existing);
+          if (key !== undefined && cleaned.provider !== "gateway") throw new Error("Only an API gateway account has a key");
+          // The saved key was meant for the old address: it is never sent to a new one unless the owner types a key again.
+          if (existing && cleaned.provider === "gateway" && cleaned.baseUrl !== existing.baseUrl && key === undefined) throw new Error(GATEWAY_KEY_AGAIN);
           // A new account never takes work until the owner turns it on.
           const account: Account = { id, ...cleaned, accepting: existing ? Boolean(input.accepting) : false };
-          if (existing) {
-            repos.accounts.update(account);
-            // Another login behind the same account: its old quota, limit and connection no longer apply.
-            if (providerOf(existing) !== providerOf(account) || normalizeConfigDir(existing.configDir) !== normalizeConfigDir(account.configDir)) repos.status.delete(id);
-          } else {
-            repos.accounts.insert(account);
-          }
-          return repos.accounts.get(id)!;
-        });
+          return { account, existing };
+        };
+        const newId = input.id ?? randomUUID();
+        repos.tx(plan); // refused before the Keychain is touched
+        // The key goes to the Keychain before the store is written: when the Keychain refuses (it rejects with a fixed
+        // message, never the key) nothing is written, so no address is ever stored with the key of another one.
+        if (key !== undefined) await saveKey(keychainService({ id: newId }), key, keyOpts());
+        let saved: Account;
+        try {
+          saved = repos.tx(() => {
+            const { account, existing } = plan(); // again: the store may have changed while the Keychain worked
+            if (existing) {
+              repos.accounts.update(account);
+              // Another login behind the same account: its old quota, limit and connection no longer apply.
+              if (providerOf(existing) !== providerOf(account) || normalizeConfigDir(existing.configDir) !== normalizeConfigDir(account.configDir) || existing.baseUrl !== account.baseUrl) repos.status.delete(account.id);
+            } else {
+              repos.accounts.insert(account);
+            }
+            // A key that was just saved makes the account usable at once: the "not logged in" or error mark from before it no longer applies.
+            if (key !== undefined) {
+              const st = repos.status.get(account.id);
+              if (st && (st.connection !== undefined || st.pollError !== undefined || st.pollErrorAt !== undefined)) repos.status.set({ ...st, connection: undefined, pollError: undefined, pollErrorAt: undefined });
+            }
+            return repos.accounts.get(account.id)!;
+          });
+        } catch (e) {
+          // The store refused after the key went in: a key of an account that was never created is not left behind.
+          if (key !== undefined && input.id === undefined) await deleteKey(keychainService({ id: newId }), keyOpts()).catch(() => undefined);
+          throw e;
+        }
         autoInstall(); // after the store write; a failed install never fails the save
         return saved;
       }),
 
     deleteAccount: (id) =>
-      written(() =>
-        repos.tx(() => {
-          accountOrThrow(id);
+      written(async () => {
+        const check = (): Account => {
+          const a = accountOrThrow(id);
           if (repos.runs.running().some((r) => r.accountId === id)) {
             throw new Error("The account has runs in progress, stop them before deleting it");
           }
-          repos.accounts.delete(id);
-          repos.status.delete(id);
-          if (repos.settings.getDesktopAccount() === id) repos.settings.setDesktopAccount(undefined);
-          repos.settings.clearRecentDirs(id);
-        }),
-      ),
+          return a;
+        };
+        // The key goes first: when the Keychain cannot remove it the account stays, and the owner can try again.
+        const account = check();
+        const service = keychainService(account);
+        let key: string | undefined;
+        if (isGateway(account)) {
+          key = await readKey(service, keyOpts());
+          check(); // a run may have started while the Keychain answered: then nothing is removed
+          await deleteKey(service, keyOpts());
+        }
+        try {
+          repos.tx(() => {
+            check();
+            repos.accounts.delete(id);
+            repos.status.delete(id);
+            if (repos.settings.getDesktopAccount() === id) repos.settings.setDesktopAccount(undefined);
+            repos.settings.clearRecentDirs(id);
+          });
+        } catch (e) {
+          // The account stays (a run started while the key went): it must not lose its key.
+          if (key !== undefined) await saveKey(service, key, keyOpts()).catch(() => undefined);
+          throw e;
+        }
+      }),
+
+    async gatewayModels(id) {
+      const account = accountOrThrow(id);
+      if (!isGateway(account)) throw new Error("Not an API gateway account");
+      const key = await readKey(keychainService(account), keyOpts());
+      if (key === undefined) throw new Error(NO_KEY);
+      return fetchGatewayModels(account.baseUrl, key);
+    },
 
     async checkAccount(id) {
       // The Gemini check asks agy for its quota; the executable is looked up per check, so an install shows up at once.
       const agy = deps.which("agy");
       const agyUsage = agy ? createAgyUsageFetcher({ agyPath: agy, cwd: path.join(deps.userData, "quota-probe") }) : undefined;
       const account = accountOrThrow(id);
-      const checked = await checkAccount(account, { exec: deps.exec, which: deps.which, ...(agyUsage ? { agyUsage } : {}) });
+      const gatewayUsage = deps.gatewayUsage ?? createGatewayUsageFetcher(keyOpts().securityPath ? { securityPath: keyOpts().securityPath! } : {});
+      const checked = await checkAccount(account, { exec: deps.exec, which: deps.which, ...(agyUsage ? { agyUsage } : {}), gatewayUsage });
       let connection = checked;
       // The check takes a while; re-read the status now so a quota update that landed meanwhile survives. A no-plan
       // mark outlives a check that only sees the login.
@@ -394,6 +480,12 @@ export function createApi(deps: ApiDeps): MainApi {
         const asked = await written(() => refreshQuota(repos, ask, account));
         if (repos.accounts.get(id)) connection = asked.connection ?? connection;
       }
+      // An API gateway account's budgets are asked at once too (the poller asks every 5 minutes); an ask the gateway
+      // refuses, or that finds no key, turns the connection into what it says.
+      if (providerOf(account) === "gateway" && connection.state === "connected" && repos.accounts.get(id)) {
+        const asked = await written(() => refreshQuota(repos, gatewayUsage, account));
+        if (repos.accounts.get(id)) connection = asked.connection ?? connection;
+      }
       return connection;
     },
 
@@ -401,6 +493,7 @@ export function createApi(deps: ApiDeps): MainApi {
       const account = accountOrThrow(id);
       const { cli } = providerInfo(account);
       unknownProviderCheck(account, cli);
+      if (isGateway(account)) throw new Error(GATEWAY_NO_LOGIN);
       if (cli === "agent") return void (await deps.runOsascript(agentLoginOsascriptArgs(agentOrThrow())));
       if (cli === "agy") {
         const agy = agyOrThrow();
@@ -419,6 +512,7 @@ export function createApi(deps: ApiDeps): MainApi {
       const { cli } = providerInfo(account);
       unknownProviderCheck(account, cli);
       const exe = cli === "agent" ? agentOrThrow() : cli === "agy" ? agyOrThrow() : claudeOrThrow();
+      const gateway = isGateway(account) ? await gatewayTerminal(account) : undefined;
       const lastCwd = repos.runs.recent(STATE_RUNS).find((r) => r.accountId === id)?.cwd;
       const firstAllowed = account.allowedDirs[0] === undefined ? undefined : expandHome(account.allowedDirs[0]);
       const start = [lastCwd, firstAllowed].find((d): d is string => d !== undefined && isDir(d)) ?? os.homedir();
@@ -428,7 +522,15 @@ export function createApi(deps: ApiDeps): MainApi {
       if (!folderAllowed(account, chosen)) throw new Error(`Account ${account.name} may only work in: ${account.allowedDirs.join(", ")}`);
       ensureProfileDir(account);
       autoInstall(); // the config dir may exist only now; never throws, so it cannot stop Terminal from opening
-      await deps.runOsascript(cli === "agent" ? agentStartOsascriptArgs(exe, chosen) : cli === "agy" ? agyStartOsascriptArgs(exe, chosen) : startOsascriptArgs(account.configDir, exe, chosen));
+      await deps.runOsascript(
+        gateway
+          ? gatewayStartOsascriptArgs(gateway, exe, chosen)
+          : cli === "agent"
+            ? agentStartOsascriptArgs(exe, chosen)
+            : cli === "agy"
+              ? agyStartOsascriptArgs(exe, chosen)
+              : startOsascriptArgs(account.configDir, exe, chosen),
+      );
       try {
         repos.settings.addRecentDir(id, chosen); // only after Terminal really opened
       } catch {
@@ -458,6 +560,7 @@ export function createApi(deps: ApiDeps): MainApi {
         if (error) throw new Error(error);
         return;
       }
+      if (isGateway(account)) ensureProfileDir(account); // the app's own profile folder may not exist before the first run
       const dir = normalizeConfigDir(account.configDir);
       const file = path.join(dir, "settings.json");
       if (isFile(file)) {
@@ -554,8 +657,11 @@ export function createApi(deps: ApiDeps): MainApi {
       const account = accountOrThrow(run.accountId);
       const { cli } = providerInfo(account);
       unknownProviderCheck(account, cli);
+      const gateway = isGateway(account) ? await gatewayTerminal(account) : undefined;
       await deps.runOsascript(
-        cli === "agent"
+        gateway
+          ? gatewayResumeOsascriptArgs(gateway, claudeOrThrow(), run.cwd, run.sessionId)
+          : cli === "agent"
           ? agentResumeOsascriptArgs(agentOrThrow(), run.cwd, run.sessionId)
           : cli === "agy"
             ? agyResumeOsascriptArgs(agyOrThrow(), run.cwd, run.sessionId)

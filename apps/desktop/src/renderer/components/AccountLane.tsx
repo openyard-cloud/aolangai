@@ -53,10 +53,14 @@ export function AccountLane({ lane, now, steps, callerLabel, onToggleAccepting, 
         {dirs !== "" && <div className="lane-note" title={dirs}>Allowed folders: {dirs}</div>}
         {reserve && <div className="lane-note warn">{reserve}</div>}
         {providerOf(account) === "cursor" && status?.onDemand === true && <div className="lane-note warn">On-demand billing is on</div>}
-        {conn?.state === "not-logged-in" && (
+        {conn?.state === "not-logged-in" && providerOf(account) !== "gateway" && (
           <div className="lane-note warn">
             Not logged in <button className="small" onClick={() => onLogin(account.id)}>Log in</button>
           </div>
+        )}
+        {conn?.state === "not-logged-in" && providerOf(account) === "gateway" && (
+          // No login to make: the key is missing, and the account's settings are where it goes.
+          <div className="lane-note warn">{`${conn.detail ?? "No API key saved for this account"}. Edit the account to add it`}</div>
         )}
         {conn?.state === "no-plan" && (
           <div className="lane-note bad" title={conn.detail}>

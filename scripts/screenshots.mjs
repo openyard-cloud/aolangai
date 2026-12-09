@@ -30,12 +30,12 @@ const MIN_BYTES = 60_000;
  * `height` (CSS px) when a scene must end above the default bottom edge: the overview stops just below the collapsed
  * "Outside the lanes" line, before the Needs you card, which needs-you.png shows.
  * The Gemini lane added about 135 px above them, and the Cursor lane (first, since lanes sort by name; three usage rows)
- * about 190 px more.
+ * about 190 px more, and the API gateway lane (two dollar rows and a run) about 160 px.
  * needs-you.png is 780 so that, scrolled to the bottom, its top edge falls in the gap above the Work lane (nothing cut).
  * The "from ..." line under a run row made the lanes taller; the map scenes are short, so they get a short window.
  */
 const SCENES = [
-  { file: "overview.png", scene: "overview", query: "scene=overview", height: 1227 },
+  { file: "overview.png", scene: "overview", query: "scene=overview", height: 1412 },
   { file: "needs-you.png", scene: "needs-you", query: "scene=needs-you", height: 780 },
   { file: "run-detail.png", scene: "run", query: "scene=run&id=46" },
   { file: "settings.png", scene: "settings", query: "scene=settings" },

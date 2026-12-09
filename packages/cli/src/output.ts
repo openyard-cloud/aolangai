@@ -88,7 +88,8 @@ function exclusionText(e: Exclusion, detail: AccountDetail, now: number): string
         ? `used ${Math.round(detail.usedPct)}%, over the reserve of ${detail.reservePct}%`
         : `over the reserve of ${detail.reservePct}%`;
     case "not-logged-in":
-      return "not logged in";
+      // An API gateway account has no login: the mark means its key is missing.
+      return detail.provider === "gateway" ? "no API key saved" : "not logged in";
     case "no-plan":
       return "cannot use its Claude plan (payment past due or plan ended?)";
     case "named-only":
@@ -115,6 +116,7 @@ export function refusalLines(code: RefuseCode, message: string, exclusions: Excl
       return [`${PREFIX}${oneLine(message)}`, ...(exclusions ?? []).map((e) => `- ${oneLine(e.name)}: ${exclusionText(e, detail(e.accountId), now)}`)];
     case "bad-cwd":
     case "unknown-account":
+    case "no-key":
       return [`${PREFIX}${oneLine(message)}`];
   }
 }
@@ -197,7 +199,7 @@ export function statusReport(accounts: Account[], statuses: AccountStatus[], run
   };
 }
 
-/** " (Gemini)", " (Cursor)": what marks a non-Claude account after its name. */
+/** " (Gemini)", " (Cursor)", " (API)": what marks a non-Claude account after its name. */
 const shortSuffix = (p: Provider): string => {
   const { short } = providerInfoOf(p);
   return short ? ` (${short})` : "";
@@ -221,7 +223,7 @@ export function statusText(report: StatusReport, now: number): string[] {
       ...(a.cannotRun === "no-plan" ? [] : [quota.length > 0 ? quota.join(" · ") : "no data yet"]),
     ];
     if (a.limit) fields.push(a.limit.until !== null ? limitedUntil(a.limit.until, now) : "limited");
-    if (a.cannotRun) fields.push(a.cannotRun === "no-plan" ? "cannot use its Claude plan" : "not logged in");
+    if (a.cannotRun) fields.push(a.cannotRun === "no-plan" ? "cannot use its Claude plan" : a.provider === "gateway" ? "no API key saved" : "not logged in");
     fields.push(`running ${a.running}`);
     lines.push(fields.join("  "));
   }

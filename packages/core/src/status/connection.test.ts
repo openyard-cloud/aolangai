@@ -1,7 +1,7 @@
 import { describe, test, expect, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
-import { AGENT_NOT_FOUND, AGENT_NOT_LOGGED_IN, AGY_NOT_FOUND, childEnv } from "../accounts/env.js";
+import { AGENT_NOT_FOUND, AGENT_NOT_LOGGED_IN, AGY_NOT_FOUND, CLAUDE_NOT_FOUND, GATEWAY_REFUSED, NO_KEY, childEnv } from "../accounts/env.js";
 import { checkAccount, mergeChecked } from "./connection.js";
 import type { ConnectionState, Account } from "../types.js";
 
@@ -219,4 +219,66 @@ test("an account of an unknown provider is not installed: nothing is started", a
   const status = await checkAccount(account({ provider: "mystery" as never }), d.deps);
   expect(status).toMatchObject({ state: "not-installed", detail: 'Unknown provider "mystery"' });
   expect(d.execCalls).toEqual([]);
+});
+
+describe("an API gateway account", () => {
+  const gw = account({ provider: "gateway", baseUrl: "https://llm.example.com", model: "deepseek-flash" });
+  const KEY_INFO = { info: { budget_limits: [], budget_limits_usage: {} } };
+  const withUsage = (answer: () => Promise<unknown>, extra: Partial<Parameters<typeof checkAccount>[1]> = {}) => ({ ...deps().deps, gatewayUsage: async () => answer(), ...extra });
+
+  test("is connected when the gateway answers its key info; the detail is the model; claude auth status is never run", async () => {
+    const d = deps();
+    const asked: string[] = [];
+    const status = await checkAccount(gw, { ...d.deps, gatewayUsage: async (a) => (asked.push(a.id), KEY_INFO) });
+    expect(status).toMatchObject({ state: "connected", detail: "deepseek-flash" });
+    expect(asked).toEqual(["p"]);
+    expect(d.execCalls).toEqual([]);
+  });
+
+  test("claude not installed is not-installed (the account runs on claude), nothing is asked", async () => {
+    let asked = false;
+    const status = await checkAccount(gw, { ...deps().deps, which: () => null, gatewayUsage: async () => ((asked = true), KEY_INFO) });
+    expect(status).toMatchObject({ state: "not-installed", detail: CLAUDE_NOT_FOUND });
+    expect(asked).toBe(false);
+  });
+
+  test("no saved key is not-logged-in with the no-key text", async () => {
+    expect(await checkAccount(gw, withUsage(() => Promise.reject(new Error(NO_KEY))))).toMatchObject({ state: "not-logged-in", detail: NO_KEY });
+  });
+
+  test("a refused key is an error that says so", async () => {
+    expect(await checkAccount(gw, withUsage(() => Promise.reject(new Error(GATEWAY_REFUSED))))).toMatchObject({ state: "error", detail: GATEWAY_REFUSED });
+  });
+
+  test("any other failure carries the ask's own fixed message", async () => {
+    expect(await checkAccount(gw, withUsage(() => Promise.reject(new Error("Could not get the gateway's usage"))))).toMatchObject({ state: "error", detail: "Could not get the gateway's usage" });
+  });
+
+  test("an answer that is not a LiteLLM key info is an error", async () => {
+    for (const out of [{}, "x", null, { info: "no" }]) {
+      expect(await checkAccount(gw, withUsage(async () => out))).toMatchObject({ state: "error", detail: "Could not get the gateway's usage" });
+    }
+  });
+
+  test("without the ask wired it is an error, not a crash", async () => {
+    expect(await checkAccount(gw, deps().deps)).toMatchObject({ state: "error" });
+  });
+
+  test("an answer that never comes is an error after the limit, and the ask is aborted", async () => {
+    let signal: AbortSignal | undefined;
+    const status = await checkAccount(gw, { ...deps().deps, gatewayUsage: (_a, s) => ((signal = s), new Promise(() => {})), limitMs: 20 });
+    expect(status).toMatchObject({ state: "error", detail: "The gateway did not answer in 1 s (reading the key counts too)" });
+    expect(signal?.aborted).toBe(true);
+  });
+
+  test("the limit is shown rounded up, and says the Keychain read is part of it", async () => {
+    const hang = { ...deps().deps, gatewayUsage: () => new Promise<never>(() => {}) };
+    expect((await checkAccount(gw, { ...hang, limitMs: 1500 })).detail).toBe("The gateway did not answer in 2 s (reading the key counts too)");
+  });
+
+  test("a Claude account never reaches the gateway ask", async () => {
+    let asked = false;
+    await checkAccount(account({}), { ...deps().deps, gatewayUsage: async () => ((asked = true), KEY_INFO) });
+    expect(asked).toBe(false);
+  });
 });

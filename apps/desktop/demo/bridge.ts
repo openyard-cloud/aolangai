@@ -156,6 +156,8 @@ export function createDemoBridge(sample: AppState, opts: DemoOptions = {}): Aola
         name: input.name.trim(),
         ...(configDir ? { configDir } : {}),
         ...(input.model?.trim() ? { model: input.model.trim() } : {}),
+        // An API gateway account keeps its address; its key (input.apiKey) goes nowhere in the demo.
+        ...(input.provider === "gateway" && input.baseUrl?.trim() ? { provider: "gateway" as const, baseUrl: input.baseUrl.trim() } : {}),
         // A new account never takes work until the owner turns it on, as in the app.
         accepting: existing ? Boolean(input.accepting) : false,
         allowedDirs: [...input.allowedDirs],
@@ -193,6 +195,12 @@ export function createDemoBridge(sample: AppState, opts: DemoOptions = {}): Aola
       else state.statuses.push({ accountId: id, connection });
       push();
       return connection;
+    },
+
+    // The demo has no gateway to ask: the form shows its text field.
+    async gatewayModels(id) {
+      accountOrThrow(id);
+      return [];
     },
 
     async loginAccount(id) {

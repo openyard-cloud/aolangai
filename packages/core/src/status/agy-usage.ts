@@ -115,16 +115,17 @@ export const canAsk = (fetch: UsageFetch, account: Pick<Account, "provider">): b
   (fetch as { has?: (p: Provider) => boolean }).has?.(providerOf(account)) !== false;
 
 /** One quota ask for every account: each goes to the CLI of its provider; a CLI that is not installed rejects by name. */
-export function createProviderFetch(f: { claude?: UsageFetch; agy?: UsageFetch; agent?: UsageFetch }): ProviderFetch {
+export function createProviderFetch(f: { claude?: UsageFetch; agy?: UsageFetch; agent?: UsageFetch; gateway?: UsageFetch }): ProviderFetch {
+  // An API gateway account runs on `claude`, but its quota is not Claude Code's: it has its own ask or none (never the claude one).
+  const askOf = (provider: string): UsageFetch | undefined => {
+    const { cli } = providerInfoOf(provider);
+    return provider === "gateway" ? f.gateway : cli === "none" ? undefined : f[cli];
+  };
   const fetch: UsageFetch = (account, signal) => {
     const { cli } = providerInfo(account);
-    const ask = cli === "none" ? undefined : f[cli];
-    return ask ? ask(account, signal) : Promise.reject(new Error(cli === "none" ? `Unknown provider "${providerOf(account)}"` : `${cli} not installed`));
+    const ask = askOf(providerOf(account));
+    if (ask) return ask(account, signal);
+    return Promise.reject(new Error(cli === "none" ? `Unknown provider "${providerOf(account)}"` : providerOf(account) === "gateway" ? "No quota ask for API gateway accounts" : `${cli} not installed`));
   };
-  return Object.assign(fetch, {
-    has: (provider: Provider) => {
-      const { cli } = providerInfoOf(provider);
-      return cli !== "none" && f[cli] !== undefined;
-    },
-  });
+  return Object.assign(fetch, { has: (provider: Provider) => askOf(provider) !== undefined });
 }

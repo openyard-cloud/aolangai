@@ -1,9 +1,9 @@
-import { AGENT_NOT_LOGGED_IN, AGY_NOT_LOGGED_IN } from "../accounts/env.js";
+import { AGENT_NOT_LOGGED_IN, AGY_NOT_LOGGED_IN, GATEWAY_REFUSED, NO_KEY } from "../accounts/env.js";
 import type { Repos } from "../store/repos.js";
 import { CURSOR_ASK_EVERY_MS, providerInfo, type ProviderInfo } from "../providers.js";
 import { canAsk } from "./agy-usage.js";
-import type { Account, AccountLimit, AccountStatus } from "../types.js";
-import { parseLimitMessage, quotaFromAgyUsage, quotaFromCursorUsage, quotaFromUsageResponse, type QuotaSnapshot } from "./quota.js";
+import { providerOf, type Account, type AccountLimit, type AccountStatus } from "../types.js";
+import { parseLimitMessage, quotaFromAgyUsage, quotaFromCursorUsage, quotaFromKeyInfo, quotaFromUsageResponse, type QuotaSnapshot } from "./quota.js";
 import type { UsageFetch } from "./usage-fetcher.js";
 
 export { type UsageFetch } from "./usage-fetcher.js";
@@ -23,9 +23,12 @@ const CANCELLED = Symbol("cancelled");
 const WINDOWS = ["fiveHour", "sevenDay", "models"] as const;
 
 type Cli = ProviderInfo["cli"];
+/** What answers an account's ask: its CLI, except an API gateway account, which runs on `claude` but is asked over HTTP. */
+type Source = Cli | "gateway";
+const sourceOf = (a: Account): Source => (providerOf(a) === "gateway" ? "gateway" : providerInfo(a).cli);
 
-/** What each CLI rejects with when it wants a login: only the account's own CLI can say so. */
-const NOT_LOGGED_IN: Partial<Record<Cli, string>> = { agy: AGY_NOT_LOGGED_IN, agent: AGENT_NOT_LOGGED_IN };
+/** What each CLI rejects with when it wants a login (a gateway, when it has no key): only the account's own source can say so. */
+const NOT_LOGGED_IN: Partial<Record<Source, string>> = { agy: AGY_NOT_LOGGED_IN, agent: AGENT_NOT_LOGGED_IN, gateway: NO_KEY };
 
 /** The least time between two asks for this account (0: no minimum), counted from the last answer or failure. */
 const askEveryMs = (a: Account) => providerInfo(a).askEveryMs ?? 0;
@@ -39,9 +42,10 @@ function askedRecently(s: AccountStatus | undefined, a: Account, now: number): b
 }
 
 /** Reads an answer as its CLI's: each sends its own shape. */
-function snapshotOf(cli: Cli, res: unknown): (QuotaSnapshot & { onDemand?: boolean }) | null {
+function snapshotOf(cli: Source, res: unknown): (QuotaSnapshot & { onDemand?: boolean }) | null {
   if (cli === "agy") return quotaFromAgyUsage(res);
   if (cli === "agent") return quotaFromCursorUsage(res);
+  if (cli === "gateway") return quotaFromKeyInfo(res);
   return quotaFromUsageResponse(res);
 }
 
@@ -60,7 +64,7 @@ export async function refreshQuota(repos: Repos, fetch: UsageFetch, a: Account, 
   const ac = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let onCancel: (() => void) | undefined;
-  const { cli } = providerInfo(a);
+  const cli = sourceOf(a);
   const gate = new Promise<typeof TIMEOUT | typeof CANCELLED>((resolve) => {
     timer = setTimeout(() => (ac.abort(), resolve(TIMEOUT)), cli === "agent" ? CURSOR_POLL_TIMEOUT_MS : POLL_TIMEOUT_MS);
     onCancel = () => (ac.abort(), resolve(CANCELLED));
@@ -69,6 +73,7 @@ export async function refreshQuota(repos: Repos, fetch: UsageFetch, a: Account, 
   let res: unknown;
   let error: string | undefined;
   let loginWanted = false; // the account's CLI said it is not logged in
+  let keyRefused = false; // the gateway said no to the key
   try {
     const out = await Promise.race([fetch(a, ac.signal), gate]);
     if (out === CANCELLED) return current();
@@ -76,6 +81,7 @@ export async function refreshQuota(repos: Repos, fetch: UsageFetch, a: Account, 
     else res = out;
   } catch (e) {
     loginWanted = e instanceof Error && NOT_LOGGED_IN[cli] !== undefined && e.message === NOT_LOGGED_IN[cli];
+    keyRefused = cli === "gateway" && e instanceof Error && e.message === GATEWAY_REFUSED;
     error = `Could not get quota: ${(e instanceof Error ? e.message : String(e)).slice(0, ERROR_CAP)}`;
   } finally {
     clearTimeout(timer);
@@ -95,7 +101,11 @@ export async function refreshQuota(repos: Repos, fetch: UsageFetch, a: Account, 
     const status = current();
     if (!snap || unreadable) {
       const pollError = error ?? (snap ? "Could not read the quota numbers" : noNumbers(res, cli));
-      const connection = loginWanted ? { state: "not-logged-in" as const, detail: NOT_LOGGED_IN[cli]!, checkedAt: at } : status.connection;
+      const connection = loginWanted
+        ? { state: "not-logged-in" as const, detail: NOT_LOGGED_IN[cli]!, checkedAt: at }
+        : keyRefused
+          ? { state: "error" as const, detail: GATEWAY_REFUSED, checkedAt: at }
+          : status.connection;
       return save(repos, { ...status, ...(connection ? { connection } : {}), pollError, pollErrorAt: at });
     }
 
@@ -117,7 +127,8 @@ export async function refreshQuota(repos: Repos, fetch: UsageFetch, a: Account, 
     }
     // A login made outside the app shows up here before anyone re-checks the connection.
     // So does a plan paid again: an account without a plan gets no quota numbers.
-    if (next.connection?.state === "not-logged-in" || next.connection?.state === "no-plan") next.connection = { state: "connected", checkedAt: at };
+    // A gateway that answers with budgets again clears any error it was marked with (a refused key, a Check that got no answer).
+    if (next.connection?.state === "not-logged-in" || next.connection?.state === "no-plan" || (cli === "gateway" && next.connection?.state === "error")) next.connection = { state: "connected", checkedAt: at };
     return save(repos, next);
   });
 }
@@ -224,7 +235,8 @@ export class QuotaPoller {
 }
 
 /** Why an answer had no numbers: one that offers rate limits but sends none comes from an account without a plan. */
-function noNumbers(res: unknown, cli: Cli): string {
+function noNumbers(res: unknown, cli: Source): string {
+  if (cli === "gateway") return "The gateway reports no budgets for this key";
   if (cli === "agy") return "agy gave no quota numbers (not logged in?)";
   if (cli === "agent") return "Could not read Cursor usage";
   const r = typeof res === "object" && res !== null ? (res as Record<string, unknown>) : {};

@@ -1,12 +1,14 @@
 import fs from "node:fs";
-import { expandHome } from "../accounts/env.js";
+import { GATEWAY_REFUSED, NO_KEY, expandHome } from "../accounts/env.js";
+import { keychainService, readKey } from "../accounts/keychain.js";
 import { folderAllowed, selectAccount, usedPct, type Candidate, type Exclusion } from "../accounts/select.js";
 import { canonicalPath } from "../guards/paths.js";
 import { markLimited, refreshStale, type UsageFetch } from "../status/quota-poller.js";
 import type { Repos } from "../store/repos.js";
 import { providerInfo } from "../providers.js";
-import type { Account, AccountStatus, Caller, ConnectionState, Limits, Run } from "../types.js";
+import { providerOf, type Account, type AccountStatus, type Caller, type ConnectionState, type Limits, type Run } from "../types.js";
 import { canAsk } from "../status/agy-usage.js";
+import { gatewayUrl } from "../status/gateway-usage.js";
 import { runAgy } from "./agy-run.js";
 import { NEST_ENV, runClaude } from "./claude-run.js";
 import { runCursor } from "./cursor-run.js";
@@ -37,6 +39,8 @@ export interface DispatchDeps {
   /** Asks an account for its quota; without it the stored numbers are used as they are. */
   fetch?: UsageFetch;
   env: NodeJS.ProcessEnv;
+  /** The macOS `security` command that holds API gateway keys; default /usr/bin/security (tests give a fake). */
+  securityPath?: string;
   now(): number;
   /** The dispatching process, recorded on the run so others can tell whether it is still alive and stop it. */
   pid: number;
@@ -48,7 +52,9 @@ export interface DispatchDeps {
   signal?: AbortSignal;
 }
 
-export type RefuseCode = "nested" | "bad-cwd" | "too-many" | "too-fast" | "no-account" | "unknown-account";
+export type RefuseCode = "nested" | "bad-cwd" | "too-many" | "too-fast" | "no-account" | "unknown-account" | "no-key";
+
+export { NO_KEY };
 
 /** Dispatch said no before creating a run. `message` is a short English sentence; callers format the details. */
 export class DispatchRefused extends Error {
@@ -76,18 +82,19 @@ export async function dispatch(deps: DispatchDeps, req: DispatchRequest): Promis
   const cwd = folderOf(req.cwd);
   const limits = deps.repos.settings.getLimits();
   if (deps.fetch) await refreshCandidates(deps, deps.fetch, req, cwd, limits);
+  const keys = await gatewayKeys(deps, req);
   // Synchronous: two dispatchers (other processes included) see each other's run rows when they choose. A refusal is
   // returned rather than thrown inside, so the transaction commits the dead runs it swept.
   const claimed = deps.repos.tx(() => {
     try {
-      return claim(deps, req, cwd, limits);
+      return claim(deps, req, cwd, limits, keys);
     } catch (e) {
       if (e instanceof DispatchRefused) return e;
       throw e;
     }
   });
   if (claimed instanceof DispatchRefused) throw claimed;
-  const { run, account, plan } = claimed;
+  const { run, account, plan, key } = claimed;
 
   try {
     deps.onStart?.(run, account);
@@ -101,7 +108,7 @@ export async function dispatch(deps: DispatchDeps, req: DispatchRequest): Promis
       timeoutMs: limits.runTimeoutMs,
       onEvent: (e: { kind: "tool" | "text"; text: string }) => {
         try {
-          deps.repos.runEvents.add(run.id, e.kind, e.text, deps.now());
+          deps.repos.runEvents.add(run.id, e.kind, scrub(key, e.text), deps.now());
         } catch {
           // progress is for display; losing a line must not fail the run
         }
@@ -119,8 +126,12 @@ export async function dispatch(deps: DispatchDeps, req: DispatchRequest): Promis
     const { cli } = providerInfo(account);
     if (!exe) throw new Error(`The ${cli} command was not given to dispatch`);
     const outcome =
-      cli === "agy" ? await runAgy({ ...base, agyPath: exe }) : cli === "agent" ? await runCursor({ ...base, agentPath: exe }) : await runClaude({ ...base, claudePath: exe });
-    recordOutcome(deps, run.id, account, outcome);
+      cli === "agy"
+        ? await runAgy({ ...base, agyPath: exe })
+        : cli === "agent"
+          ? await runCursor({ ...base, agentPath: exe })
+          : await runClaude({ ...base, claudePath: exe, ...(isGateway(account) ? { extraEnv: gatewayEnv(account, key) } : {}) });
+    recordOutcome(deps, run.id, account, outcome, key);
   } catch (e) {
     recordCrash(deps, run, e);
   }
@@ -170,7 +181,14 @@ async function refreshCandidates(deps: DispatchDeps, fetch: UsageFetch, req: Dis
     const eligible = accounts.filter(
       // An account without a plan is still asked: numbers coming back is how a paid plan is noticed. One whose CLI is not installed is not.
       // A provider the fetch cannot ask about (no `has`: it asks them all) is left alone, so no error is stored on its accounts.
-      (a) => a.accepting && pathFor(deps, a) !== undefined && canAsk(fetch, a) && repos.status.get(a.id)?.connection?.state !== "not-logged-in" && folderAllowed(a, cwd),
+      // One marked not logged in is not asked (agy and agent would open a login), except a named API gateway account: its ask is
+      // an HTTP call that opens nothing, and a good answer is how a key saved since clears the mark.
+      (a) =>
+        a.accepting &&
+        pathFor(deps, a) !== undefined &&
+        canAsk(fetch, a) &&
+        (repos.status.get(a.id)?.connection?.state !== "not-logged-in" || (req.account !== undefined && isGateway(a))) &&
+        folderAllowed(a, cwd),
     );
     await refreshStale(repos, fetch, eligible, limits.quotaStaleMs, deps.now);
   } catch {
@@ -182,10 +200,47 @@ interface Claim {
   run: Run;
   account: Account;
   plan: WorkerPlan;
+  /** The API gateway key of the chosen account (only for a gateway account); lives only in this call and the worker's environment. */
+  key?: string;
+}
+
+const isGateway = (a: Pick<Account, "provider">): boolean => providerOf(a) === "gateway";
+
+/**
+ * The keys of the API gateway accounts this run could use, read from the Keychain before the claim (which is
+ * synchronous). Only a named run can reach a gateway account (it is named only), so only that account's key is read.
+ * A key that is missing, or that the Keychain does not give in time, is absent from the map.
+ */
+async function gatewayKeys(deps: DispatchDeps, req: DispatchRequest): Promise<Map<string, string>> {
+  const keys = new Map<string, string>();
+  if (req.account === undefined) return keys;
+  try {
+    const named = sameName(deps.repos.accounts.list(), req.account);
+    if (named.length !== 1 || !isGateway(named[0]!)) return keys;
+    const key = await readKey(keychainService(named[0]!), { ...(deps.securityPath ? { securityPath: deps.securityPath } : {}) });
+    if (key !== undefined) keys.set(named[0]!.id, key);
+  } catch {
+    // the account list could not be read: claim fails the same way, in order
+  }
+  return keys;
+}
+
+/** The environment that points Claude Code at the account's gateway. All three model variables are the account's model. */
+function gatewayEnv(account: Account, key: string | undefined): Record<string, string> {
+  if (key === undefined) throw new Error(NO_KEY); // dispatch refuses a missing key before a run exists; this only guards the order
+  if (!account.baseUrl || !account.model) throw new Error("This API gateway account needs a base URL and a model");
+  return {
+    ANTHROPIC_BASE_URL: gatewayUrl(account.baseUrl), // the one rule for where a key may go
+    ANTHROPIC_AUTH_TOKEN: key,
+    ANTHROPIC_MODEL: account.model,
+    ANTHROPIC_SMALL_FAST_MODEL: account.model,
+    ANTHROPIC_DEFAULT_HAIKU_MODEL: account.model,
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+  };
 }
 
 /** Runs inside `repos.tx`: the caps, the choice and the new run row are one atomic step. */
-function claim(deps: DispatchDeps, req: DispatchRequest, cwd: string, limits: Limits): Claim {
+function claim(deps: DispatchDeps, req: DispatchRequest, cwd: string, limits: Limits, keys: Map<string, string>): Claim {
   const { repos } = deps;
   const now = deps.now();
   sweepDeadRuns(repos, now, deps.ps);
@@ -218,6 +273,10 @@ function claim(deps: DispatchDeps, req: DispatchRequest, cwd: string, limits: Li
     throw new DispatchRefused("no-account", msg, sel.exclusions);
   }
 
+  // Before the row: a refusal is only ever thrown while no run exists.
+  const key = keys.get(sel.account.id);
+  if (isGateway(sel.account) && key === undefined) throw new DispatchRefused("no-key", NO_KEY);
+
   const plan = plans.get(sel.account.id)!;
   const status = cands.find((c) => c.account.id === sel.account.id)?.status;
   const run = repos.runs.insert({
@@ -240,7 +299,7 @@ function claim(deps: DispatchDeps, req: DispatchRequest, cwd: string, limits: Li
     callerAccountId: req.caller?.accountId,
     createdAt: now,
   });
-  return { run, account: sel.account, plan };
+  return { run, account: sel.account, plan, ...(key !== undefined ? { key } : {}) };
 }
 
 function forcedAccount(accounts: Account[], name: string): Account {
@@ -282,7 +341,14 @@ function quotaNote(s: AccountStatus | undefined, limits: Limits, now: number, ac
 }
 
 /** What a failed run's error says about the account's connection, by the texts of its CLI. */
-function connectionAfterFailure(account: Account, error: string): ConnectionState | undefined {
+function connectionAfterFailure(account: Account, error: string): { state: ConnectionState; detail?: string } | undefined {
+  // An API gateway account runs on `claude` but has no Claude login or plan: only the gateway refusing its key says anything.
+  if (isGateway(account)) return GATEWAY_AUTH_FAILED.test(error) ? { state: "error", detail: GATEWAY_REFUSED } : undefined;
+  const state = claudeFamilyState(account, error);
+  return state ? { state } : undefined;
+}
+
+function claudeFamilyState(account: Account, error: string): ConnectionState | undefined {
   switch (providerInfo(account).cli) {
     case "agy":
       return /authentication (required|failed)/i.test(error) ? "not-logged-in" : undefined;
@@ -295,9 +361,24 @@ function connectionAfterFailure(account: Account, error: string): ConnectionStat
   }
 }
 
-/** Writes the outcome, and what it says about the account, in one transaction. */
-function recordOutcome(deps: DispatchDeps, runId: number, account: Account, out: WorkerOutcome): void {
+/** What a gateway run says when the gateway turns the key down: HTTP 401 or 403, LiteLLM's "Authentication Error", "invalid api key". */
+const GATEWAY_AUTH_FAILED = /(?:API Error:?|status(?: code)?:?|HTTP)\s*(?:401|403)\b|\b(?:401 Unauthorized|403 Forbidden)\b|authentication error|invalid api key/i;
+
+/** `text` without the account's key, should a worker or the gateway echo it back (an error that quotes the request, say). */
+const scrub = (key: string | undefined, text: string): string => (key ? text.split(key).join("***") : text);
+
+/** What a gateway says when the key's budget is used up (LiteLLM: "Budget has been exceeded! ..."); the exact text is a guess, so this is wide. */
+const BUDGET_EXCEEDED = /budget has been exceeded|exceeded budget|budget_exceeded/i;
+
+/** A failed run of a gateway account that says its budget is used up is a limit (the account is blocked), not a failure. */
+function budgetLimit(account: Account, out: WorkerOutcome): WorkerOutcome {
+  return isGateway(account) && out.kind === "failed" && BUDGET_EXCEEDED.test(out.error) ? { kind: "limited", message: out.error, sessionId: out.sessionId } : out;
+}
+
+/** Writes the outcome, and what it says about the account, in one transaction. `key` (a gateway account's) is kept out of every text. */
+function recordOutcome(deps: DispatchDeps, runId: number, account: Account, outcome: WorkerOutcome, key?: string): void {
   const { repos } = deps;
+  const out = clean(key, budgetLimit(account, outcome));
   const accountId = account.id;
   const now = deps.now();
   const sessionId = out.sessionId || undefined; // undefined keeps a resumed session's id
@@ -315,11 +396,11 @@ function recordOutcome(deps: DispatchDeps, runId: number, account: Account, out:
       case "failed": {
         repos.runs.update(runId, { status: "failed", error: out.error, sessionId, finishedAt: now });
         // Each worker's own texts: Claude Code's mean nothing for agy or agent, and theirs nothing for Claude Code.
-        const state = connectionAfterFailure(account, out.error);
-        if (state) {
+        const after = connectionAfterFailure(account, out.error);
+        if (after) {
           // Read now, not before the run: the poller or the app may have written this status meanwhile.
           const current = repos.status.get(accountId) ?? { accountId };
-          repos.status.set({ ...current, connection: { state, detail: cut(out.error, DETAIL_CAP), checkedAt: now } });
+          repos.status.set({ ...current, connection: { state: after.state, detail: after.detail ?? cut(out.error, DETAIL_CAP), checkedAt: now } });
         }
         break;
       }
@@ -328,6 +409,21 @@ function recordOutcome(deps: DispatchDeps, runId: number, account: Account, out:
         break;
     }
   });
+}
+
+/** The outcome with the key taken out of its texts. */
+function clean(key: string | undefined, out: WorkerOutcome): WorkerOutcome {
+  if (!key) return out;
+  switch (out.kind) {
+    case "done":
+      return { ...out, result: scrub(key, out.result), denials: out.denials.map((d) => scrub(key, d)) };
+    case "limited":
+      return { ...out, message: scrub(key, out.message) };
+    case "failed":
+      return { ...out, error: scrub(key, out.error) };
+    case "stopped":
+      return out;
+  }
 }
 
 function recordCrash(deps: DispatchDeps, run: Run, e: unknown): void {

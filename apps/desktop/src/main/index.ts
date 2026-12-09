@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createAgyUsageFetcher, createCursorUsageFetcher, createProviderFetch, createRepos, createUsageFetcher, defaultInstallPaths, findExecutable, openDb, QuotaPoller, type Db } from "@aolangai/core";
+import { createAgyUsageFetcher, createCursorUsageFetcher, createGatewayUsageFetcher, createProviderFetch, createRepos, createUsageFetcher, defaultInstallPaths, findExecutable, openDb, QuotaPoller, type Db } from "@aolangai/core";
 import { INVOKE_CHANNEL, NOTICE_CHANNEL, STATE_CHANNEL, type AppNotice, type AppState } from "../shared/api.js";
 import { createApi, dispatch, type MainApi } from "./ipc.js";
 import { cliPaths, cliRuntime } from "./runtime.js";
@@ -193,24 +193,23 @@ async function main() {
   const maintenance = startMaintenance(api, { intervalMs: SWEEP_MS, sessionsMs: SESSIONS_MS });
   createWindow();
 
-  // Plan quota every minute (Cursor every 15 minutes: each ask starts agent's screen), each account asked by its own
-  // CLI; an empty app-owned folder as cwd, no prompt is ever sent. None of claude, agy and agent installed: no poller.
+  // Plan quota every minute (Cursor every 15 minutes: each ask starts agent's screen; an API gateway every 5 minutes),
+  // each account asked by its own CLI (a gateway over HTTP, with its key from the Keychain); an empty app-owned folder as
+  // cwd, no prompt is ever sent.
   const claude = findExecutable("claude");
   const agy = findExecutable("agy");
   const agent = findExecutable("agent");
   const quotaCwd = path.join(app.getPath("userData"), "quota-probe");
-  const poller =
-    claude || agy || agent
-      ? new QuotaPoller(
-          createRepos(pollerDb),
-          createProviderFetch({
-            ...(claude ? { claude: createUsageFetcher({ claudePath: claude, cwd: quotaCwd }) } : {}),
-            ...(agy ? { agy: createAgyUsageFetcher({ agyPath: agy, cwd: quotaCwd }) } : {}),
-            ...(agent ? { agent: createCursorUsageFetcher({ agentPath: agent, cwd: path.join(app.getPath("userData"), "cursor-probe") }) } : {}),
-          }),
-        )
-      : undefined;
-  poller?.start();
+  const poller = new QuotaPoller(
+    createRepos(pollerDb),
+    createProviderFetch({
+      ...(claude ? { claude: createUsageFetcher({ claudePath: claude, cwd: quotaCwd }) } : {}),
+      ...(agy ? { agy: createAgyUsageFetcher({ agyPath: agy, cwd: quotaCwd }) } : {}),
+      ...(agent ? { agent: createCursorUsageFetcher({ agentPath: agent, cwd: path.join(app.getPath("userData"), "cursor-probe") }) } : {}),
+      gateway: createGatewayUsageFetcher(),
+    }),
+  );
+  poller.start();
   const stopWatching = watchStore(db, STORE_WATCH_MS, maintenance.pushState);
 
   app.on("activate", showWindow);
@@ -221,7 +220,7 @@ async function main() {
     quitting = true;
   });
   app.on("will-quit", () => {
-    poller?.stop();
+    poller.stop();
     maintenance.stop();
     stopWatching();
     for (const d of [pollerDb, db]) {

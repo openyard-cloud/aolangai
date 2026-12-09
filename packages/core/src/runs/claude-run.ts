@@ -1,5 +1,5 @@
 import { NEST_ENV, childEnv } from "../accounts/env.js";
-import type { Account } from "../types.js";
+import { providerOf, type Account } from "../types.js";
 import { createStreamReader } from "./claude-stream.js";
 import { superviseProcess, type SuperviseOptions } from "./supervise.js";
 
@@ -14,6 +14,8 @@ export interface ClaudeRunRequest extends SuperviseOptions {
   runId: number;
   resume?: string;
   readOnly?: boolean;
+  /** Added to the worker's environment after `childEnv`, so these win (an API gateway account's URL, key and model). Never logged. */
+  extraEnv?: Record<string, string>;
   onEvent?(e: { kind: "tool" | "text"; text: string }): void;
 }
 
@@ -35,9 +37,9 @@ export function claudeArgs(r: Pick<ClaudeRunRequest, "account" | "resume" | "rea
   return args;
 }
 
-/** `childEnv` plus this run's id, which also tells the worker it must not dispatch. */
-export function claudeEnv(base: NodeJS.ProcessEnv, account: Account, runId: number): Record<string, string> {
-  return { ...childEnv(base, account), [NEST_ENV]: String(runId) };
+/** `childEnv` plus this run's id, which also tells the worker it must not dispatch, plus `extra` (which wins). */
+export function claudeEnv(base: NodeJS.ProcessEnv, account: Account, runId: number, extra?: Record<string, string>): Record<string, string> {
+  return { ...childEnv(base, account), [NEST_ENV]: String(runId), ...extra };
 }
 
 /** Runs `claude -p` for one account in one folder. Never rejects: every failure is a `failed` outcome. */
@@ -45,8 +47,8 @@ export async function runClaude(r: ClaudeRunRequest): Promise<ClaudeOutcome> {
   try {
     if (r.signal?.aborted) return { kind: "stopped" };
     return await superviseProcess(
-      { exe: r.claudePath, args: claudeArgs(r), env: claudeEnv(process.env, r.account, r.runId), stdin: r.prompt, label: "claude" },
-      createStreamReader(r.onEvent),
+      { exe: r.claudePath, args: claudeArgs(r), env: claudeEnv(process.env, r.account, r.runId, r.extraEnv), stdin: r.prompt, label: "claude" },
+      createStreamReader(r.onEvent, { gateway: providerOf(r.account) === "gateway" }),
       r,
     );
   } catch (e) {

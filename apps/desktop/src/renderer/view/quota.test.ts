@@ -69,3 +69,25 @@ test("usedPct: same result as core's usedPct (the renderer keeps its own copy)",
   for (const s of samples) expect(usedPct(s)).toBe(coreUsedPct(s));
   expect(usedPct(samples[3])).toBe(88);
 });
+
+test("quotaRows: a gateway window shows its dollars in the note, with the reset after a dot", () => {
+  const s: AccountStatus = {
+    accountId: "g",
+    sevenDay: { usedPct: 25, resetsAt: at(22, 8, 0), spentUsd: 1, budgetUsd: 4 },
+    models: [{ name: "Month", usedPct: 0.2, resetsAt: at(30, 8, 0), spentUsd: 0.0123, budgetUsd: 20 }],
+  };
+  expect(quotaRows(s, NOW)).toEqual([
+    { label: "Week", pct: 25, level: "ok", note: "$1.00 / $4.00 · reset Sun 08:00" },
+    { label: "Month", pct: 0.2, level: "ok", note: "$0.01 / $20.00 · reset 08:00 30 Nov" },
+  ]);
+  expect(quotaRows({ accountId: "g", sevenDay: { usedPct: 0, spentUsd: 0, budgetUsd: 4 } }, NOW)[0]!.note).toBe("$0.00 / $4.00");
+});
+
+test("quotaRows: a tiny spend shows as <$0.01, a spend that rounds to a cent as $0.01; a past reset still says has reset", () => {
+  const row = (spentUsd: number, resetsAt?: number) => quotaRows({ accountId: "g", sevenDay: { usedPct: 1, spentUsd, budgetUsd: 4, ...(resetsAt !== undefined ? { resetsAt } : {}) } }, NOW)[0]!.note;
+  expect(row(0.001)).toBe("<$0.01 / $4.00");
+  expect(row(0.00499)).toBe("<$0.01 / $4.00");
+  expect(row(0.005)).toBe("$0.01 / $4.00");
+  expect(row(3.999)).toBe("$4.00 / $4.00");
+  expect(row(1, NOW - 1)).toBe("has reset");
+});

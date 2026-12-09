@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { agentLoginOsascriptArgs, agentResumeOsascriptArgs, agentStartOsascriptArgs, agyLoginOsascriptArgs, agyResumeOsascriptArgs, agyStartOsascriptArgs, focusTerminalOsascriptArgs, loginOsascriptArgs, openAppOutcome, osascriptOutcome, resumeOsascriptArgs, startOsascriptArgs, terminalTitlesOsascriptArgs } from "./login.js";
+import { agentLoginOsascriptArgs, agentResumeOsascriptArgs, agentStartOsascriptArgs, agyLoginOsascriptArgs, agyResumeOsascriptArgs, agyStartOsascriptArgs, focusTerminalOsascriptArgs, gatewayResumeOsascriptArgs, gatewayStartOsascriptArgs, loginOsascriptArgs, openAppOutcome, osascriptOutcome, resumeOsascriptArgs, startOsascriptArgs, terminalTitlesOsascriptArgs } from "./login.js";
 
 test("own config dir: sets CLAUDE_CONFIG_DIR, shell-quoted", () => {
   expect(loginOsascriptArgs("/Users/x/Claude B", "/Users/x/.local/bin/claude")).toEqual([
@@ -234,4 +234,33 @@ test("agent: login runs `agent login`, start runs agent in the folder, resume co
 test("agent: a control character in the folder or the session id is refused", () => {
   expect(() => agentStartOsascriptArgs("agent", "/a\nb")).toThrow(/control characters/);
   expect(() => agentResumeOsascriptArgs("agent", "/a", "x\u0003")).toThrow(/control characters/);
+});
+
+// ---- API gateway (claude with the gateway env; the key is read by the shell from the Keychain)
+const GW = { configDir: "/Users/x/profiles/g1", baseUrl: "https://llm.example.com", model: "deepseek-flash", service: "aolangai.key.g1" };
+const TOKEN = `ANTHROPIC_AUTH_TOKEN=\\"$(/usr/bin/security find-generic-password -s 'aolangai.key.g1' -a aolangai -w)\\"`;
+const GW_ENV = `ANTHROPIC_BASE_URL='https://llm.example.com' ${TOKEN} ANTHROPIC_MODEL='deepseek-flash' ANTHROPIC_SMALL_FAST_MODEL='deepseek-flash' ANTHROPIC_DEFAULT_HAIKU_MODEL='deepseek-flash' CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 CLAUDE_CONFIG_DIR='/Users/x/profiles/g1'`;
+
+test("gateway start: the gateway env is set inside the shell line and the token comes from the Keychain by the shell", () => {
+  expect(gatewayStartOsascriptArgs(GW, "/Users/x/.local/bin/claude", "/p")).toEqual([
+    "-e",
+    `tell application "Terminal" to do script "cd '/p' && ${GW_ENV} '/Users/x/.local/bin/claude'"`,
+    "-e",
+    'tell application "Terminal" to activate',
+  ]);
+});
+
+test("gateway resume: same env, claude --resume", () => {
+  expect(gatewayResumeOsascriptArgs(GW, "claude", "/p", "sess-1")[1]).toBe(`tell application "Terminal" to do script "cd '/p' && ${GW_ENV} 'claude' --resume 'sess-1'"`);
+});
+
+test("gateway: ~/.claude leaves CLAUDE_CONFIG_DIR unset; a base URL with a trailing slash and a quote is cleaned and escaped", () => {
+  const s = gatewayStartOsascriptArgs({ ...GW, configDir: undefined, baseUrl: "https://llm.example.com/", model: "m'1" }, "claude", "/p")[1]!;
+  expect(s).not.toContain("CLAUDE_CONFIG_DIR");
+  expect(s).toContain("ANTHROPIC_BASE_URL='https://llm.example.com' ");
+  expect(s).toContain(`ANTHROPIC_MODEL='m'\\\\''1'`);
+});
+
+test("gateway: a control character in the model is refused like in any Terminal line", () => {
+  expect(() => gatewayStartOsascriptArgs({ ...GW, model: "m\n" }, "claude", "/p")).toThrow("control characters");
 });

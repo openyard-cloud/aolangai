@@ -1,12 +1,16 @@
 import { test, expect, afterEach, vi } from "vitest";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import { spawn as nodeSpawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { AGENT_NOT_FOUND, AGY_NOT_FOUND, CLAUDE_NOT_FOUND, createRepos, openDb, processStart, LOST_DISPATCHER, DEFAULT_LIMITS, shimText, type Account, type CliRuntime, type Repos, type Run } from "@aolangai/core";
+import { GATEWAY_KEY_AGAIN as RENDERER_KEY_AGAIN, KEY_ASCII_ONLY as RENDERER_ASCII_ONLY } from "../renderer/forms/account.js";
+import { AGENT_NOT_FOUND, AGY_NOT_FOUND, CLAUDE_NOT_FOUND, KEY_ASCII_ONLY, NO_KEY, keychainService, createRepos, openDb, processStart, LOST_DISPATCHER, DEFAULT_LIMITS, shimText, type Account, type CliRuntime, type Repos, type Run } from "@aolangai/core";
 import { DESKTOP_KIND, OTHER_KIND, type AppState, type OpenSession } from "../shared/api.js";
-import { createApi, dispatch, type ApiDeps, type SpawnedChild } from "./ipc.js";
-import { agentLoginOsascriptArgs, agentResumeOsascriptArgs, agentStartOsascriptArgs, agyLoginOsascriptArgs, agyResumeOsascriptArgs, agyStartOsascriptArgs, focusTerminalOsascriptArgs, startOsascriptArgs } from "./login.js";
+import { GATEWAY_KEY_AGAIN, createApi, dispatch, type ApiDeps, type SpawnedChild } from "./ipc.js";
+import { installFakeSecurity, type FakeSecurity } from "../../../../packages/core/src/testing/fake-security.js";
+import { agentLoginOsascriptArgs, agentResumeOsascriptArgs, agentStartOsascriptArgs, agyLoginOsascriptArgs, agyResumeOsascriptArgs, agyStartOsascriptArgs, focusTerminalOsascriptArgs, gatewayResumeOsascriptArgs, gatewayStartOsascriptArgs, startOsascriptArgs } from "./login.js";
 
 const dirs: string[] = [];
 const dbs: Repos["db"][] = [];
@@ -334,6 +338,31 @@ test("checkAccount on a Cursor account: `agent status`, then the usage asked at 
   expect(stored.onDemand).toBe(true);
   expect(stored.connection).toMatchObject({ state: "connected" });
   expect(JSON.stringify(stored)).not.toContain("example.com");
+});
+
+test("checkAccount on an API gateway account: the key info is asked (not claude auth status), connected with the model, and the budgets are stored", async () => {
+  const s = setup();
+  insertAccount(s.repos, { provider: "gateway", name: "API", baseUrl: "https://gw.example.com", model: "deepseek-flash" });
+  const asked: string[] = [];
+  s.deps.gatewayUsage = async (a) => (
+    asked.push(a.id),
+    { info: { budget_limits: [{ budget_duration: "7d", max_budget: 4, reset_at: "2026-12-13T17:00:00+00:00" }], budget_limits_usage: { "7d": { current_spend: 1 } } } }
+  );
+  const res = await s.api.checkAccount("a1");
+  expect(res).toMatchObject({ state: "connected", detail: "deepseek-flash" });
+  expect(s.execs).toEqual([]);
+  expect(asked).toEqual(["a1", "a1"]);
+  expect(s.repos.status.get("a1")).toMatchObject({ sevenDay: { usedPct: 25, spentUsd: 1, budgetUsd: 4 }, connection: { state: "connected" } });
+});
+
+test("checkAccount on an API gateway account: no saved key is not-logged-in, a refused key an error; no budgets are stored", async () => {
+  const s = setup();
+  insertAccount(s.repos, { provider: "gateway", name: "API", baseUrl: "https://gw.example.com", model: "deepseek-flash" });
+  s.deps.gatewayUsage = async () => Promise.reject(new Error("No API key saved for this account"));
+  expect(await s.api.checkAccount("a1")).toMatchObject({ state: "not-logged-in", detail: "No API key saved for this account" });
+  s.deps.gatewayUsage = async () => Promise.reject(new Error("The gateway refused the key"));
+  expect(await s.api.checkAccount("a1")).toMatchObject({ state: "error", detail: "The gateway refused the key" });
+  expect(s.repos.status.get("a1")?.sevenDay).toBeUndefined();
 });
 
 test("checkAccount on a Cursor account: logged out is not asked for usage; an ask that finds no login says not-logged-in", async () => {
@@ -1969,4 +1998,285 @@ test("openAccountSettings on a Cursor account opens ~/.cursor/cli-config.json on
   } finally {
     spy.mockRestore();
   }
+});
+
+// ---- API gateway accounts (the key lives only in the Keychain; a fake `security` stands in for it)
+
+const KEY = "sk-test-123";
+const CLAUDE = "/usr/local/bin/claude";
+const fakes: { cleanup(): void }[] = [];
+afterEach(() => {
+  for (const f of fakes.splice(0)) f.cleanup();
+});
+function gatewaySetup(o: Parameters<typeof setup>[0] = {}) {
+  const s = setup(o);
+  const sec: FakeSecurity = installFakeSecurity();
+  fakes.push(sec);
+  s.deps.keychain = { securityPath: sec.securityPath, env: { ...process.env, ...sec.env } };
+  return { ...s, sec };
+}
+const newGateway = (o: Partial<Omit<Account, "id">> & { apiKey?: string } = {}) => newAccount({ name: "API", provider: "gateway", baseUrl: "https://llm.example.com", model: "deepseek-flash", accepting: false, ...o });
+/** Everything the app could have shown, run or logged for a test: the key must be in none of it. */
+const outputs = async (s: ReturnType<typeof gatewaySetup>) => JSON.stringify([await s.api.getState(), s.states, s.osascripts, s.notices, s.execs, s.spawns.map((c) => [c.cmd, c.args, c.stdin])]);
+
+test("saveAccount of a gateway account: auto profile folder, saved key in the Keychain under aolangai.key.<id>, not in the returned account or the state", async () => {
+  const s = gatewaySetup();
+  const saved = await s.api.saveAccount({ ...newGateway({ configDir: "auto" }), apiKey: `  ${KEY}  ` });
+  expect(saved).toMatchObject({ provider: "gateway", baseUrl: "https://llm.example.com", model: "deepseek-flash", accepting: false });
+  expect(saved.configDir).toBe(path.join(s.deps.userData, "profiles", saved.id));
+  expect(s.sec.keys()).toEqual({ [keychainService(saved)]: KEY });
+  expect(JSON.stringify(saved)).not.toContain(KEY);
+  expect(await outputs(s)).not.toContain(KEY);
+  expect(JSON.stringify(s.repos.db.prepare("SELECT * FROM accounts").all())).not.toContain(KEY);
+  expect(s.sec.calls().every((c) => !c.argv.join(" ").includes(KEY))).toBe(true); // only stdin of `security -i`
+});
+
+test("saveAccount of a gateway account without a key keeps the saved one (edit with an empty key field); a new key replaces it", async () => {
+  const s = gatewaySetup();
+  const saved = await s.api.saveAccount({ ...newGateway({ configDir: "auto" }), apiKey: KEY });
+  await s.api.saveAccount({ ...saved, model: "kimi", accepting: true });
+  await s.api.saveAccount({ ...saved, apiKey: "   " });
+  expect(s.sec.keys()).toEqual({ [keychainService(saved)]: KEY });
+  await s.api.saveAccount({ ...saved, apiKey: "sk-test-456" });
+  expect(s.sec.keys()).toEqual({ [keychainService(saved)]: "sk-test-456" });
+});
+
+test("saveAccount refuses a key with a character outside printable ASCII: KEY_ASCII_ONLY, the key nowhere in the message; a new account is not left behind", async () => {
+  const s = gatewaySetup();
+  const bad = "sk-tést-123";
+  const e = await s.api.saveAccount({ ...newGateway({ configDir: "auto" }), apiKey: bad }).catch((x: Error) => x);
+  expect((e as Error).message).toBe(KEY_ASCII_ONLY);
+  expect((e as Error).message).not.toContain(bad);
+  expect(s.repos.accounts.list()).toEqual([]);
+  expect(s.sec.keys()).toEqual({});
+  const ok = await s.api.saveAccount({ ...newGateway({ configDir: "auto" }), apiKey: KEY });
+  await expect(s.api.saveAccount({ ...ok, apiKey: bad })).rejects.toThrow(KEY_ASCII_ONLY);
+  expect(s.sec.keys()).toEqual({ [keychainService(ok)]: KEY });
+});
+
+test("saveAccount: a Keychain that fails rolls a new gateway account back, with a fixed message", async () => {
+  const s = gatewaySetup();
+  s.deps.keychain = { ...s.deps.keychain!, env: { ...s.deps.keychain!.env, FAKE_SECURITY_FAIL: "1" } };
+  const e = await s.api.saveAccount({ ...newGateway({ configDir: "auto" }), apiKey: KEY }).catch((x: Error) => x);
+  expect((e as Error).message).toBe("Could not save the key to the Keychain");
+  expect(s.repos.accounts.list()).toEqual([]);
+});
+
+test("saveAccount: a failing Keychain on an edit with a new address and a new key writes nothing: the store keeps the old address, the Keychain the old key", async () => {
+  const s = gatewaySetup();
+  const saved = await s.api.saveAccount({ ...newGateway({ configDir: "auto" }), apiKey: KEY });
+  s.deps.keychain = { ...s.deps.keychain!, env: { ...s.deps.keychain!.env, FAKE_SECURITY_FAIL: "1" } };
+  await expect(s.api.saveAccount({ ...saved, baseUrl: "https://other.example.com", model: "kimi", apiKey: "sk-test-456" })).rejects.toThrow("Could not save the key to the Keychain");
+  expect(s.repos.accounts.get(saved.id)).toMatchObject({ baseUrl: "https://llm.example.com", model: "deepseek-flash" });
+  expect(s.sec.keys()).toEqual({ [keychainService(saved)]: KEY });
+});
+
+test("saveAccount: a gateway account always uses the app's profile folder, whatever config dir is sent (new or edit)", async () => {
+  const s = gatewaySetup();
+  const saved = await s.api.saveAccount({ ...newGateway({ configDir: "/tmp/somewhere-else" }), apiKey: KEY });
+  expect(saved.configDir).toBe(path.join(s.deps.userData, "profiles", saved.id));
+  const again = await s.api.saveAccount({ ...saved, configDir: "~/.claude" });
+  expect(again.configDir).toBe(path.join(s.deps.userData, "profiles", saved.id));
+  const none = await s.api.saveAccount({ ...again, configDir: undefined });
+  expect(none.configDir).toBe(path.join(s.deps.userData, "profiles", saved.id));
+});
+
+test("saveAccount: a saved key makes the account usable at once: its stored connection and poll error are cleared, its quota is kept", async () => {
+  const s = gatewaySetup();
+  const saved = await s.api.saveAccount({ ...newGateway({ configDir: "auto" }), apiKey: KEY });
+  s.repos.status.set({ accountId: saved.id, sevenDay: { usedPct: 5 }, connection: { state: "not-logged-in", detail: "No API key saved for this account", checkedAt: 1 }, pollError: "boom", pollErrorAt: 2 });
+  await s.api.saveAccount({ ...saved, apiKey: "sk-test-456" });
+  const st = s.repos.status.get(saved.id)!;
+  expect(st.connection).toBeUndefined();
+  expect(st.pollError).toBeUndefined();
+  expect(st.pollErrorAt).toBeUndefined();
+  expect(st.sevenDay).toBeDefined();
+});
+
+test("saveAccount: a key sent for a non-gateway account, or not as a string, is refused; a second gateway account is refused", async () => {
+  const s = gatewaySetup();
+  await expect(s.api.saveAccount({ ...newAccount({ name: "Claude" }), apiKey: KEY })).rejects.toThrow("Only an API gateway account has a key");
+  await expect(s.api.saveAccount({ ...newGateway({ configDir: "auto" }), apiKey: 123 as unknown as string })).rejects.toThrow("Invalid API key");
+  expect(s.sec.keys()).toEqual({});
+  await expect(s.api.saveAccount(newGateway({ name: "Bad", baseUrl: "ftp://x.example.com" }))).rejects.toThrow("must start with http");
+  await s.api.saveAccount({ ...newGateway({ configDir: "auto" }), apiKey: KEY });
+  await expect(s.api.saveAccount({ ...newGateway({ name: "API 2", configDir: "auto" }), apiKey: KEY })).rejects.toThrow("Only one API gateway account is supported");
+});
+
+test("saveAccount: a changed base URL drops the old quota and connection", async () => {
+  const s = gatewaySetup();
+  const saved = await s.api.saveAccount({ ...newGateway({ configDir: "auto" }), apiKey: KEY });
+  s.repos.status.set({ accountId: saved.id, sevenDay: { usedPct: 5 } });
+  await s.api.saveAccount({ ...saved, model: "kimi" });
+  expect(s.repos.status.get(saved.id)?.sevenDay).toBeDefined();
+  await s.api.saveAccount({ ...saved, baseUrl: "https://other.example.com", apiKey: KEY });
+  expect(s.repos.status.get(saved.id)).toBeUndefined();
+});
+
+test("deleteAccount of a gateway account removes its Keychain item; of another provider touches no Keychain", async () => {
+  const s = gatewaySetup();
+  const gw = await s.api.saveAccount({ ...newGateway({ configDir: "auto" }), apiKey: KEY });
+  const other = await s.api.saveAccount(newAccount({ name: "Claude" }));
+  const before = s.sec.calls().length;
+  await s.api.deleteAccount(other.id);
+  expect(s.sec.calls()).toHaveLength(before);
+  expect(Object.keys(s.sec.keys())).toEqual([keychainService(gw)]);
+  await s.api.deleteAccount(gw.id);
+  expect(s.sec.keys()).toEqual({});
+  expect(s.repos.accounts.list()).toEqual([]);
+});
+
+test("deleteAccount of a gateway account with a run in progress keeps the account and its key", async () => {
+  const s = gatewaySetup();
+  const gw = await s.api.saveAccount({ ...newGateway({ configDir: "auto" }), apiKey: KEY });
+  insertRun(s.repos, { accountId: gw.id, status: "running" });
+  await expect(s.api.deleteAccount(gw.id)).rejects.toThrow("runs in progress");
+  expect(s.sec.keys()).toEqual({ [keychainService(gw)]: KEY });
+});
+
+test("deleteAccount: when the Keychain cannot remove the key the account stays, so the owner can try again", async () => {
+  const s = gatewaySetup();
+  const gw = await s.api.saveAccount({ ...newGateway({ configDir: "auto" }), apiKey: KEY });
+  s.deps.keychain = { ...s.deps.keychain!, env: { ...s.deps.keychain!.env, FAKE_SECURITY_FAIL: "1" } };
+  await expect(s.api.deleteAccount(gw.id)).rejects.toThrow("Could not remove the key from the Keychain");
+  expect(s.repos.accounts.get(gw.id)).toBeDefined();
+});
+
+for (const [when, what] of [[100, "read"], [450, "removed"]] as const) {
+  test(`deleteAccount: a run that starts while the key is being ${what} keeps the account and its key`, async () => {
+    const s = gatewaySetup();
+    const gw = await s.api.saveAccount({ ...newGateway({ configDir: "auto" }), apiKey: KEY });
+    s.deps.keychain = { ...s.deps.keychain!, env: { ...s.deps.keychain!.env, FAKE_SECURITY_DELAY_MS: "300" } };
+    const settled = s.api.deleteAccount(gw.id).catch((x: Error) => x);
+    await new Promise((r) => setTimeout(r, when));
+    insertRun(s.repos, { accountId: gw.id, status: "running" });
+    expect(((await settled) as Error).message).toContain("runs in progress");
+    expect(s.repos.accounts.get(gw.id)).toBeDefined();
+    expect(s.sec.keys()).toEqual({ [keychainService(gw)]: KEY });
+  });
+}
+
+test("loginAccount on a gateway account is refused: there is no login", async () => {
+  const s = gatewaySetup();
+  const gw = await s.api.saveAccount({ ...newGateway({ configDir: "auto" }), apiKey: KEY });
+  await expect(s.api.loginAccount(gw.id)).rejects.toThrow("An API gateway account has no login");
+  expect(s.osascripts).toEqual([]);
+});
+
+test("openAccountTerminal on a gateway account runs claude with the gateway env, the token read by the shell: the key is in no osascript argument", async () => {
+  const s = gatewaySetup();
+  const gw = await s.api.saveAccount({ ...newGateway({ configDir: "auto" }), apiKey: KEY });
+  const dir = path.join(s.root, "work");
+  fs.mkdirSync(dir);
+  s.picker.choice = dir;
+  await s.api.openAccountTerminal(gw.id);
+  const gwTerminal = { configDir: gw.configDir, baseUrl: "https://llm.example.com", model: "deepseek-flash", service: keychainService(gw) };
+  expect(s.osascripts).toEqual([gatewayStartOsascriptArgs(gwTerminal, CLAUDE, dir)]);
+  expect(s.osascripts[0]![1]).toContain("find-generic-password -s 'aolangai.key." + gw.id + "' -a aolangai -w");
+  expect(fs.statSync(gw.configDir!).isDirectory()).toBe(true);
+  expect(s.repos.settings.getRecentDirs(gw.id)).toEqual([dir]);
+  expect(await outputs(s)).not.toContain(KEY);
+});
+
+test("openAccountTerminal on a gateway account without a saved key says so before asking for a folder; claude is needed", async () => {
+  const s = gatewaySetup();
+  const gw = await s.api.saveAccount(newGateway({ configDir: "auto" }));
+  s.picker.choice = s.root;
+  await expect(s.api.openAccountTerminal(gw.id)).rejects.toThrow(NO_KEY);
+  expect(s.picker.defaults).toEqual([]);
+  await s.api.saveAccount({ ...gw, apiKey: KEY });
+  s.found.claude = null;
+  await expect(s.api.openAccountTerminal(gw.id)).rejects.toThrow(CLAUDE_NOT_FOUND);
+});
+
+test("openInTerminal on a gateway run resumes with the gateway env; the key is not in the script", async () => {
+  const s = gatewaySetup();
+  const gw = await s.api.saveAccount({ ...newGateway({ configDir: "auto" }), apiKey: KEY });
+  const r = insertRun(s.repos, { accountId: gw.id, sessionId: "sess-9", cwd: "/work/p" });
+  await s.api.openInTerminal(r.id);
+  const gwTerminal = { configDir: gw.configDir, baseUrl: "https://llm.example.com", model: "deepseek-flash", service: keychainService(gw) };
+  expect(s.osascripts).toEqual([gatewayResumeOsascriptArgs(gwTerminal, CLAUDE, "/work/p", "sess-9")]);
+  expect(await outputs(s)).not.toContain(KEY);
+});
+
+test("openAccountSettings on a gateway account opens the profile's settings.json, or its folder when there is none, made when missing", async () => {
+  const s = gatewaySetup();
+  const gw = await s.api.saveAccount({ ...newGateway({ configDir: "auto" }), apiKey: KEY });
+  await s.api.openAccountSettings(gw.id);
+  expect(s.revealed).toEqual([gw.configDir]);
+  fs.writeFileSync(path.join(gw.configDir!, "settings.json"), "{}");
+  await s.api.openAccountSettings(gw.id);
+  expect(s.opened).toEqual([path.join(gw.configDir!, "settings.json")]);
+});
+
+// gatewayModels: GET <base>/v1/models with the saved key
+
+async function withGateway<T>(handler: (req: http.IncomingMessage, res: http.ServerResponse) => void, fn: (base: string) => Promise<T>): Promise<T> {
+  const server = http.createServer(handler);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    return await fn(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r));
+  }
+}
+
+test("gatewayModels returns the model ids the gateway lists, asked with the saved key; the key is never returned", async () => {
+  const s = gatewaySetup();
+  const auth: (string | undefined)[] = [];
+  await withGateway((req, res) => {
+    auth.push(req.headers.authorization);
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ id: "deepseek-flash" }, { id: "kimi" }] }));
+  }, async (base) => {
+    const gw = await s.api.saveAccount({ ...newGateway({ configDir: "auto", baseUrl: base }), apiKey: KEY });
+    expect(await s.api.gatewayModels(gw.id)).toEqual(["deepseek-flash", "kimi"]);
+  });
+  expect(auth).toEqual([`Bearer ${KEY}`]);
+});
+
+test("gatewayModels with no saved key, a refused key, or a bad account rejects with a fixed message", async () => {
+  const s = gatewaySetup();
+  await withGateway((_req, res) => res.writeHead(401).end(`no ${KEY}`), async (base) => {
+    const gw = await s.api.saveAccount(newGateway({ configDir: "auto", baseUrl: base }));
+    await expect(s.api.gatewayModels(gw.id)).rejects.toThrow(NO_KEY);
+    await s.api.saveAccount({ ...gw, apiKey: KEY });
+    const e = await s.api.gatewayModels(gw.id).catch((x: Error) => x);
+    expect((e as Error).message).toBe("The gateway refused the key");
+  });
+  const claude = await s.api.saveAccount(newAccount({ name: "Claude" }));
+  await expect(s.api.gatewayModels(claude.id)).rejects.toThrow("Not an API gateway account");
+  await expect(s.api.gatewayModels("nope")).rejects.toThrow("No account nope");
+  expect(await outputs(s)).not.toContain(KEY);
+});
+
+test("the gatewayModels method crosses IPC", async () => {
+  const s = gatewaySetup();
+  await expect(dispatch(s.api, { method: "gatewayModels", args: ["nope"] })).rejects.toThrow("No account nope");
+});
+
+test("saveAccount: changing the gateway address needs the key typed again (the old key is never sent to a new host); the same address, even with slashes, does not", async () => {
+  const s = gatewaySetup();
+  const gw = await s.api.saveAccount({ ...newGateway({ configDir: "auto" }), apiKey: KEY });
+  await expect(s.api.saveAccount({ ...gw, baseUrl: "https://other.example.com" })).rejects.toThrow(GATEWAY_KEY_AGAIN);
+  await expect(s.api.saveAccount({ ...gw, baseUrl: "https://other.example.com", apiKey: "  " })).rejects.toThrow("Enter the API key again when you change the gateway address");
+  expect(s.repos.accounts.get(gw.id)?.baseUrl).toBe("https://llm.example.com");
+  expect(s.sec.keys()).toEqual({ [keychainService(gw)]: KEY });
+  await s.api.saveAccount({ ...gw, baseUrl: "https://llm.example.com///", model: "kimi" });
+  const moved = await s.api.saveAccount({ ...gw, baseUrl: "https://other.example.com", apiKey: "sk-test-456" });
+  expect(moved.baseUrl).toBe("https://other.example.com");
+  expect(s.sec.keys()).toEqual({ [keychainService(gw)]: "sk-test-456" });
+});
+
+test("saveAccount: a key the ASCII rule refuses is refused before the store is touched: an edit saves nothing either", async () => {
+  const s = gatewaySetup();
+  const gw = await s.api.saveAccount({ ...newGateway({ configDir: "auto" }), apiKey: KEY });
+  await expect(s.api.saveAccount({ ...gw, model: "kimi", name: "Renamed", apiKey: "sk-tést" })).rejects.toThrow(KEY_ASCII_ONLY);
+  expect(s.repos.accounts.get(gw.id)).toMatchObject({ model: "deepseek-flash", name: "API" });
+  expect(s.sec.keys()).toEqual({ [keychainService(gw)]: KEY });
+});
+
+test("the renderer's copied texts equal the main process's", () => {
+  expect(RENDERER_ASCII_ONLY).toBe(KEY_ASCII_ONLY);
+  expect(RENDERER_KEY_AGAIN).toBe(GATEWAY_KEY_AGAIN);
 });
