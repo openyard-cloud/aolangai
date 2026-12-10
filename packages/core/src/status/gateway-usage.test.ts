@@ -149,6 +149,11 @@ describe("createGatewayUsageFetcher", () => {
 describe("gatewayUrl", () => {
   it("is the one rule for where a key may go: http(s) only, trimmed, no trailing slashes", () => {
     expect(gatewayUrl("  https://llm.example.com/// ")).toBe("https://llm.example.com");
+    // The OpenAI-compatible address a gateway shows ends in /v1; Claude Code and /key/info need the root.
+    expect(gatewayUrl("https://llm.example.com/v1")).toBe("https://llm.example.com");
+    expect(gatewayUrl("https://llm.example.com/V1/ ")).toBe("https://llm.example.com");
+    expect(gatewayUrl("http://localhost:4000/proxy/v1")).toBe("http://localhost:4000/proxy");
+    expect(gatewayUrl("https://llm.example.com/v10")).toBe("https://llm.example.com/v10");
     expect(gatewayUrl("http://localhost:4000/path")).toBe("http://localhost:4000/path");
     for (const bad of [undefined, "", "  ", "llm.example.com", "ftp://x.example.com", "file:///etc/passwd", "javascript:alert(1)", "https://"]) {
       expect(() => gatewayUrl(bad), String(bad)).toThrow(GATEWAY_URL_REQUIRED);

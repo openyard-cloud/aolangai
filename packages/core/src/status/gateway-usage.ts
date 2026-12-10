@@ -19,11 +19,12 @@ export interface GatewayUsageFetcherOptions {
 }
 
 /**
- * The one place that decides where an API gateway key may be sent: `baseUrl` trimmed and without trailing slashes when it
+ * The one place that decides where an API gateway key may be sent: `baseUrl` trimmed, without trailing slashes or a final `/v1`, when it
  * is an http or https address, else it throws GATEWAY_URL_REQUIRED. The account form, the models list and the budget ask all use it.
  */
 export function gatewayUrl(baseUrl: string | undefined): string {
-  const base = (baseUrl ?? "").trim().replace(/\/+$/, "");
+  // A gateway shows its OpenAI-compatible address, ending in /v1; Claude Code and /key/info need the root.
+  const base = (baseUrl ?? "").trim().replace(/\/+$/, "").replace(/\/v1$/i, "").replace(/\/+$/, "");
   try {
     const { protocol } = new URL(base);
     if (protocol === "http:" || protocol === "https:") return base;
