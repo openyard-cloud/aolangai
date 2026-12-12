@@ -44,6 +44,23 @@ test("a node shows how many sessions are open and the 5h bar in the lane colours
   expect(h).toMatch(/class="map-fill ok"/);
 });
 
+test("a node without a 5h window shows the first window with a number: Week, else a per-model row, each with its label", () => {
+  const withStatus = (st: Parameters<typeof status>[0]) => html({ runs: sample, statuses: [status({ accountId: "personal", ...st })] });
+  const week = withStatus({ sevenDay: { usedPct: 41.4 } });
+  expect(week).toContain("Week 41%");
+  expect(week).toMatch(/class="map-fill ok"/);
+  expect(week.match(/>5h</g)).toHaveLength(2); // only the two nodes with no numbers keep the empty "5h" bar
+  const models = withStatus({ models: [{ name: "Gemini Models", usedPct: 96 }, { name: "Other", usedPct: 1 }] });
+  expect(models).toMatch(/>Gemini… 96%</);
+  expect(models).toMatch(/class="map-fill danger"/);
+  // a 5h window wins over the others and keeps its bare percentage
+  const both = withStatus({ fiveHour: { usedPct: 20 }, sevenDay: { usedPct: 90 } });
+  expect(both).toMatch(/>20%</);
+  expect(both).not.toContain("Week 90%");
+  // no numbers at all: the empty bar keeps its "5h" label
+  expect(withStatus({}).match(/>5h</g)).toHaveLength(3);
+});
+
 test("no delegated runs: a line under the map, no edges", () => {
   const h = html({ runs: [run({ id: 1, accountId: "work", createdAt: NOW - HOUR })] });
   expect(h).toContain("No delegated runs in the last 24 hours.");

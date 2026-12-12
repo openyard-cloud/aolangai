@@ -53,7 +53,7 @@ export function needsYou(s: AppState, now: number): Attention[] {
   }
   for (const account of s.accounts) {
     const st = s.statuses.find((x) => x.accountId === account.id);
-    const used = noPlan(st) ? undefined : usedPct(st);
+    const used = noPlan(st) || hasNoReserve(account) ? undefined : usedPct(st);
     if (used !== undefined && used >= account.reservePct) out.push({ kind: "reserve", account, usedPct: used });
   }
   return out;
@@ -104,9 +104,12 @@ const reserveText = (used: number, reservePct: number) => `used ${Math.round(use
 /** An account Claude refuses to run: its quota numbers are from before and warn about nothing. */
 const noPlan = (s: AccountStatus | undefined) => s?.connection?.state === "no-plan";
 
-/** The lane's own warning when the account is over its reserve; null otherwise. */
+/** A Gemini account runs only when named, and a named run skips the reserve, so its reserve never applies. */
+const hasNoReserve = (a: Account) => a.provider === "antigravity";
+
+/** The lane's own warning when the account is over its reserve; null otherwise (and always null for a Gemini account). */
 export function reserveWarning(a: Account, status: AccountStatus | undefined): string | null {
-  const used = noPlan(status) ? undefined : usedPct(status);
+  const used = noPlan(status) || hasNoReserve(a) ? undefined : usedPct(status);
   return used !== undefined && used >= a.reservePct ? reserveText(used, a.reservePct) : null;
 }
 

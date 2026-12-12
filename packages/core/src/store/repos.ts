@@ -4,6 +4,7 @@ import {
   DEFAULT_LIMITS,
   type Account,
   type AccountStatus,
+  providerOf,
   type Limits,
   type Run,
   type RunEvent,
@@ -93,7 +94,7 @@ function mapper<T extends object>(cols: Columns<T>) {
 /** How many recent Terminal folders are kept per account. */
 const RECENT_DIRS_MAX = 5;
 const ACCOUNT_COLS: Columns<Account> = {
-  id: "text", name: "text", configDir: "text", model: "text", accepting: "bool", allowedDirs: "json", reservePct: "int", permissionMode: "text",
+  id: "text", name: "text", configDir: "text", model: "text", accepting: "bool", allowedDirs: "json", reservePct: "int", permissionMode: "text", provider: "text",
 };
 const RUN_COLS: Columns<Run> = {
   id: "int", prompt: "text", label: "text", cwd: "text", accountId: "text", sessionId: "text", primaryWorker: "bool", readOnly: "bool",
@@ -139,11 +140,11 @@ export function createRepos(db: Db): Repos {
       list: () => accountRows("SELECT * FROM accounts ORDER BY rowid"),
       get: (id) => accountRows("SELECT * FROM accounts WHERE id = ?", id)[0],
       insert(a) {
-        db.prepare(`INSERT INTO accounts (${acc.columns(acc.keys).join(", ")}) VALUES (${acc.keys.map(() => "?").join(", ")})`).run(...acc.values(a, acc.keys));
+        db.prepare(`INSERT INTO accounts (${acc.columns(acc.keys).join(", ")}) VALUES (${acc.keys.map(() => "?").join(", ")})`).run(...acc.values({ ...a, provider: providerOf(a) }, acc.keys));
       },
-      /** Replaces every field: optional fields missing from `a` are cleared. */
+      /** Replaces every field: optional fields missing from `a` are cleared, except the provider, which stays as stored when `a` has none. */
       update(a) {
-        const ks = acc.keys.filter((k) => k !== "id");
+        const ks = acc.keys.filter((k) => k !== "id" && (k !== "provider" || a.provider !== undefined));
         const info = db.prepare(`UPDATE accounts SET ${acc.columns(ks).map((c) => `${c} = ?`).join(", ")} WHERE id = ?`).run(...acc.values(a, ks), a.id);
         if (info.changes === 0) throw new Error(`accounts: ${a.id} not found`);
       },

@@ -35,6 +35,7 @@ let work: string;
 let proj: string;
 let dbFile: string;
 let logFile: string;
+let agyLogFile: string;
 let repos: Repos;
 let savedEnv: NodeJS.ProcessEnv;
 const extraDbs: Repos[] = [];
@@ -62,6 +63,8 @@ beforeEach(() => {
   dbFile = path.join(work, "a.db");
   logFile = path.join(work, "log.json");
   process.env.FAKE_CLAUDE_LOG = logFile;
+  agyLogFile = path.join(work, "agy-log.json");
+  process.env.FAKE_AGY_LOG = agyLogFile;
   repos = createRepos(openDb(dbFile));
   usage = {};
   asked = [];
@@ -77,6 +80,17 @@ afterEach(() => {
 function script(s: object): void {
   process.env.FAKE_CLAUDE_SCRIPT = JSON.stringify(s);
 }
+function agyScript(s: object): void {
+  process.env.FAKE_AGY_SCRIPT = JSON.stringify(s);
+}
+function agyLog(): { argv: string[]; pid: number } {
+  return JSON.parse(fs.readFileSync(agyLogFile, "utf8")) as { argv: string[]; pid: number };
+}
+const agyInit = (id: string) => ({ event: "init", conversation_id: id });
+const agyDone = (id: string, response = "gemini says hi") => ({
+  event: "result",
+  result: { status: "SUCCESS", response, conversation_id: id, usage: { input_tokens: 5, output_tokens: 3 } },
+});
 function fakeLog(): { argv: string[]; pid: number } {
   return JSON.parse(fs.readFileSync(logFile, "utf8")) as { argv: string[]; pid: number };
 }
@@ -108,7 +122,7 @@ function quota(id: string, pct: number, over: Partial<AccountStatus> = {}): void
   repos.status.set({ accountId: id, fiveHour: { usedPct: pct }, quotaAt: Date.now(), ...over });
 }
 function deps(over: Partial<DispatchDeps> = {}): DispatchDeps {
-  return { repos, claudePath: fake.claudePath, fetch, env: {}, now: Date.now, pid: process.pid, pidStart: myStart, ps: PS, ...over };
+  return { repos, paths: { claude: fake.claudePath, agy: fake.agyPath }, fetch, env: {}, now: Date.now, pid: process.pid, pidStart: myStart, ps: PS, ...over };
 }
 function req(over: Partial<DispatchRequest> = {}): DispatchRequest {
   return { prompt: "do it", cwd: proj, ...over };
@@ -137,6 +151,93 @@ async function refusedWith(p: Promise<unknown>, code: RefuseCode): Promise<Dispa
   expect(e.message).toBeTruthy();
   return e;
 }
+
+describe("dispatch: Gemini accounts", () => {
+  const gemini = (over: Partial<Account> = {}) => addAccount("g", { name: "Gemini", provider: "antigravity", ...over });
+
+  it("runs the fake agy when the account is named, stores the conversation id and resumes it with --conversation", async () => {
+    gemini();
+    agyScript({ lines: [agyInit("c1"), agyDone("c1")] });
+    const first = await dispatch(deps(), req({ account: "Gemini" }));
+    expect(first).toMatchObject({ accountId: "g", status: "done", result: "gemini says hi", sessionId: "c1", primaryWorker: true });
+    expect(agyLog().argv).toEqual(expect.arrayContaining(["--mode", "accept-edits"]));
+    expect(agyLog().argv).not.toContain("--conversation");
+    expect(fs.existsSync(logFile)).toBe(false); // claude never started
+    expect(first.workerPid).toBe(agyLog().pid);
+    const second = await dispatch(deps(), req({ account: "Gemini" }));
+    const a = agyLog().argv;
+    expect(a[a.indexOf("--conversation") + 1]).toBe("c1");
+    expect(second).toMatchObject({ status: "done", sessionId: "c1" });
+  });
+
+  it("an unnamed run with only an antigravity account is refused as named-only, and agy never starts", async () => {
+    gemini();
+    agyScript({ lines: [agyInit("c1"), agyDone("c1")] });
+    const e = await refusedWith(dispatch(deps(), req()), "no-account");
+    expect(e.exclusions).toEqual([expect.objectContaining({ accountId: "g", reason: "named-only" })]);
+    expect(fs.existsSync(agyLogFile)).toBe(false);
+  });
+
+  it("a Gemini account marked not-logged-in is not asked for quota, and a named run on it is refused as not logged in without starting agy", async () => {
+    gemini();
+    repos.status.set({ accountId: "g", connection: { state: "not-logged-in", detail: "agy is not logged in", checkedAt: 1 } });
+    agyScript({ lines: [agyInit("c1"), agyDone("c1")] });
+    const e = await refusedWith(dispatch(deps(), req({ account: "Gemini" })), "no-account");
+    expect(e.exclusions).toEqual([expect.objectContaining({ accountId: "g", reason: "not-logged-in" })]);
+    expect(asked).toEqual([]);
+    expect(fs.existsSync(agyLogFile)).toBe(false);
+  });
+
+  it("a missing executable for the account's provider refuses the run as not-installed", async () => {
+    gemini();
+    addAccount("a");
+    quota("a", 10);
+    const noAgy = await refusedWith(dispatch(deps({ paths: { claude: fake.claudePath } }), req({ account: "Gemini" })), "no-account");
+    expect(noAgy.exclusions).toEqual([expect.objectContaining({ accountId: "g", reason: "not-installed" })]);
+    const noClaude = await refusedWith(dispatch(deps({ paths: { agy: fake.agyPath } }), req()), "no-account");
+    expect(noClaude.exclusions).toEqual(expect.arrayContaining([expect.objectContaining({ accountId: "a", reason: "not-installed" }), expect.objectContaining({ accountId: "g", reason: "named-only" })]));
+    expect(fs.existsSync(logFile)).toBe(false);
+    expect(fs.existsSync(agyLogFile)).toBe(false);
+  });
+
+  it("a named Gemini run asks agy's quota first; with numbers back it carries no quota note", async () => {
+    gemini();
+    agyScript({ lines: [agyInit("c1"), agyDone("c1")] });
+    const askedGemini: string[] = [];
+    const agyAnswer = { command: { data: { groups: [{ name: "Gemini Models", buckets: [{ remaining_fraction: 0.8, reset_time: "2026-12-14T08:15:49Z" }] }] } } };
+    const run = await dispatch(deps({ fetch: async (a) => (askedGemini.push(a.id), agyAnswer) }), req({ account: "Gemini" }));
+    expect(askedGemini).toEqual(["g"]);
+    expect(repos.status.get("g")?.sevenDay?.usedPct).toBeCloseTo(20, 9);
+    expect(run).toMatchObject({ status: "done", accountId: "g" });
+    expect(run.note).toBeUndefined();
+  });
+
+  it("a named Gemini run whose quota ask fails still runs, with the no-numbers note", async () => {
+    gemini();
+    agyScript({ lines: [agyInit("c1"), agyDone("c1")] });
+    const run = await dispatch(deps({ fetch: async () => { throw new Error("agy not installed"); } }), req({ account: "Gemini" }));
+    expect(run.status).toBe("done");
+    expect(run.note).toBe("No quota numbers for this account");
+  });
+
+  it("claude's not-logged-in text on a Gemini run does not mark the account", async () => {
+    gemini();
+    agyScript({ lines: [agyInit("c1"), { event: "result", result: { status: "ERROR", error: "Not logged in", conversation_id: "c1" } }], exitCode: 1 });
+    const run = await dispatch(deps(), req({ account: "Gemini" }));
+    expect(run.status).toBe("failed");
+    expect(repos.status.get("g")?.connection).toBeUndefined();
+  });
+});
+
+describe("dispatch: a Gemini run that fails on authentication", () => {
+  it.each(["authentication failed or timed out", "Authentication required. Please visit the URL to log in"])("'%s' marks the account not-logged-in", async (error) => {
+    addAccount("g", { name: "Gemini", provider: "antigravity" });
+    agyScript({ lines: [agyInit("c1"), { event: "result", result: { status: "ERROR", error, conversation_id: "c1" } }], exitCode: 1 });
+    const run = await dispatch(deps(), req({ account: "Gemini" }));
+    expect(run.status).toBe("failed");
+    expect(repos.status.get("g")?.connection).toMatchObject({ state: "not-logged-in", detail: error });
+  });
+});
 
 describe("dispatch: choosing and running", () => {
   it("runs on the account with the most quota left and records the finished run", async () => {

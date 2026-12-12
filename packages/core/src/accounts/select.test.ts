@@ -12,13 +12,19 @@ const L = DEFAULT_LIMITS;
 function acct(name: string, over: Partial<Account> = {}): Account {
   return { id: name, name, accepting: true, allowedDirs: [], reservePct: 90, ...over };
 }
-function cand(name: string, pct: number | undefined, over: { running?: number; warm?: boolean; account?: Partial<Account>; status?: Partial<AccountStatus> } = {}): Candidate {
+function cand(name: string, pct: number | undefined, over: { running?: number; warm?: boolean; installed?: boolean; account?: Partial<Account>; status?: Partial<AccountStatus> } = {}): Candidate {
   const status: AccountStatus = {
     accountId: name,
     ...(pct === undefined ? {} : { sevenDay: { usedPct: pct } }),
     ...over.status,
   };
-  return { account: acct(name, over.account), status, running: over.running ?? 0, warm: over.warm ?? false };
+  return {
+    account: acct(name, over.account),
+    status,
+    running: over.running ?? 0,
+    warm: over.warm ?? false,
+    ...(over.installed === undefined ? {} : { installed: over.installed }),
+  };
 }
 function pick(cands: Candidate[], cwd = "/work", forced?: string) {
   return selectAccount(cands, cwd, L, NOW, forced);
@@ -117,6 +123,37 @@ describe("selectAccount exclusions", () => {
     const c = cand("A", 10, { status: { connection: { state: "no-plan", checkedAt: NOW } } });
     const r = pick([c]);
     expect(!r.ok && r.exclusions[0]?.reason).toBe("no-plan");
+  });
+  it("a Gemini account is left out unless named, and the others are listed in candidate order", () => {
+    const g = cand("G", 0, { account: { provider: "antigravity" } });
+    const r = pick([cand("A", 95), g]);
+    expect(r).toEqual({
+      ok: false,
+      exclusions: [
+        { accountId: "A", name: "A", reason: "reserve" },
+        { accountId: "G", name: "G", reason: "named-only" },
+      ],
+    });
+    expect(chosen([g], "/work", "G")).toBe("G");
+    expect(chosen([cand("A", 95), g])).toBeUndefined();
+  });
+  it("a Gemini account never beats a Claude account without being named", () => {
+    expect(chosen([cand("A", 50), cand("G", 0, { account: { provider: "antigravity" } })])).toBe("A");
+  });
+  it("not installed excludes, even when named", () => {
+    const c = cand("A", 10, { installed: false });
+    expect(pick([c])).toEqual({ ok: false, exclusions: [{ accountId: "A", name: "A", reason: "not-installed" }] });
+    expect(pick([c], "/work", "A")).toEqual({ ok: false, exclusions: [{ accountId: "A", name: "A", reason: "not-installed" }] });
+    expect(chosen([cand("A", 10, { installed: true })])).toBe("A");
+  });
+  it("exclusions come in the order off, not-installed, blocked, not-logged-in, no-plan, folder, named-only, reserve", () => {
+    const g = { provider: "antigravity" as const };
+    const login = { connection: { state: "not-logged-in" as const, checkedAt: NOW } };
+    expect(pick([cand("A", 99, { installed: false, account: { accepting: false } })])).toMatchObject({ exclusions: [{ reason: "off" }] });
+    expect(pick([cand("A", 99, { installed: false, status: login })])).toMatchObject({ exclusions: [{ reason: "not-installed" }] });
+    expect(pick([cand("A", 99, { account: { ...g, allowedDirs: ["/elsewhere"] } })])).toMatchObject({ exclusions: [{ reason: "folder" }] });
+    expect(pick([cand("A", 99, { account: g })])).toMatchObject({ exclusions: [{ reason: "named-only" }] });
+    expect(pick([cand("A", 99, { account: g })], "/work", "A")).toEqual({ ok: true, account: acct("A", g), usedPct: 99 });
   });
   it("an account gets only the first exclusion that applies (off before reserve)", () => {
     const r = pick([cand("A", 99, { account: { accepting: false } })]);

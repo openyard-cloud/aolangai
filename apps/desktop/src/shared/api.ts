@@ -6,17 +6,19 @@ export interface SkillPlace {
   file: string;
   skill: FileStatus | "no-dir";
 }
-/** The install status plus the skill of every account that has a config dir of its own. */
+/** The install status plus the skill of every Claude account that has a config dir of its own (a Gemini account has none). */
 export interface AppInstallStatus extends InstallStatus {
   accounts: SkillPlace[];
 }
 
-/** About the app itself: whether it is the packaged one, its login-item switch, and whether the `claude` command was found. */
+/** About the app itself: whether it is the packaged one, its login-item switch, and whether the `claude` and `agy` commands were found. */
 export interface AppInfo {
   packaged: boolean;
   /** Always false when not packaged: a development run never registers itself. */
   openAtLogin: boolean;
   claudeFound: boolean;
+  /** Whether the `agy` command (Antigravity CLI, for a Gemini account) was found. */
+  agyFound: boolean;
 }
 
 /** Everything the window shows, rebuilt from the shared store. `runs` are the newest 200, newest first. */
@@ -76,9 +78,9 @@ export interface AppApi {
   deleteAccount(id: string): Promise<void>;
   checkAccount(id: string): Promise<ConnectionStatus>;
   loginAccount(id: string): Promise<void>;
-  /** Asks for a folder, then opens Terminal there on an interactive Claude Code session under this account. */
+  /** Asks for a folder, then opens Terminal there on an interactive Claude Code session (agy for a Gemini account) under this account. */
   openAccountTerminal(id: string): Promise<void>;
-  /** Opens <configDir>/settings.json in the default editor. */
+  /** Opens <configDir>/settings.json in the default editor; for a Gemini account ~/.gemini/antigravity-cli/settings.json (made as {} when missing). */
   openAccountSettings(id: string): Promise<void>;
   runEvents(runId: number): Promise<RunEvent[]>;
   stopRun(id: number): Promise<void>;

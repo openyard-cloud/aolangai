@@ -143,6 +143,11 @@ test("no plan: says the account cannot use its Claude plan, with Claude's text a
   expect(h).not.toContain(">Log in<");
 });
 
+test("a Gemini lane never warns about the reserve", () => {
+  const h = html({ accounts: [account({ provider: "antigravity", reservePct: 70 })], statuses: [status({ sevenDay: { usedPct: 99 }, quotaAt: NOW })] });
+  expect(h).not.toContain("over the reserve");
+});
+
 test("over the reserve, and could not get quota", () => {
   const over = html({ accounts: [account({ reservePct: 70 })], statuses: [status({ sevenDay: { usedPct: 72 }, quotaAt: NOW })] });
   expect(over).toContain("used 72%, over the reserve of 70%");
@@ -205,4 +210,24 @@ test("a run row says which session asked for it, as text; none when the caller i
   const tag = html({ accounts: [account()], runs }, {}, () => "<b>x</b>");
   expect(tag).not.toContain("<b>x</b>");
   expect(tag).toContain("from &lt;b&gt;x&lt;/b&gt;");
+});
+
+test("a Gemini lane shows Gemini beside the model, and its Open Terminal tooltip names agy", () => {
+  const h = html({ accounts: [account({ name: "G", provider: "antigravity", model: "gemini-4-hydrogen-high" })] });
+  expect(h).toMatch(/<span class="lane-provider">Gemini<\/span>/);
+  expect(h).toContain("gemini-4-hydrogen-high");
+  expect(h).toContain('title="Open Terminal and run agy on this account"');
+  expect(h).not.toContain("run Claude Code on this account");
+});
+
+test("a Claude lane has no provider tag and keeps its Claude Code tooltip", () => {
+  const h = html({ accounts: [account({ model: "fable" })] });
+  expect(h).not.toContain("lane-provider");
+  expect(h).toContain('title="Open Terminal and run Claude Code on this account"');
+});
+
+test("a Gemini lane whose agy is missing says agy not installed", () => {
+  const h = html({ accounts: [account({ provider: "antigravity" })], statuses: [status({ connection: { state: "not-installed", detail: "x", checkedAt: NOW } })] });
+  expect(h).toContain("agy not installed");
+  expect(h).not.toContain("Claude Code not installed");
 });

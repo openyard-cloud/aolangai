@@ -2,11 +2,15 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   isNoPlanError,
+  AGY_NOT_FOUND,
   CLAUDE_NOT_FOUND,
   DispatchRefused,
+  createAgyUsageFetcher,
+  createProviderFetch,
   createUsageFetcher,
   dispatch,
   findExecutable,
+  providerOf,
   processStart,
   usedPct,
   callerOfRun,
@@ -108,6 +112,21 @@ function callerFor(o: RunOptions, c: RunContext): Caller | undefined {
   }
 }
 
+/**
+ * The account a run is for. A named account wins. A retry of a Gemini run stays on the Gemini account: Gemini is used only
+ * when named, so the retry counts as named (no failover). A retry of a Claude run is left unnamed and never goes to Gemini.
+ */
+function accountFor(o: RunOptions, c: RunContext): string | undefined {
+  if (o.account !== undefined || o.retryOf === undefined) return o.account;
+  try {
+    const earlier = c.repos.runs.get(o.retryOf);
+    const account = earlier ? c.repos.accounts.get(earlier.accountId) : undefined;
+    return account && providerOf(account) === "antigravity" ? account.name : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 /** Exit code of `aolangai run`. */
@@ -118,9 +137,10 @@ export async function runCommand(o: RunOptions, c: RunContext): Promise<number> 
     io.err(`${PREFIX}The prompt is empty\n`);
     return 2;
   }
-  const claudePath = findExecutable("claude");
-  if (!claudePath) {
-    io.err(`${PREFIX}${CLAUDE_NOT_FOUND}\n`);
+  const claudePath = findExecutable("claude") ?? undefined;
+  const agyPath = findExecutable("agy") ?? undefined;
+  if (!claudePath && !agyPath) {
+    io.err(`${PREFIX}${CLAUDE_NOT_FOUND}\n${PREFIX}${AGY_NOT_FOUND}\n`);
     return 2;
   }
   const pidStart = await ownProcessStart(process.pid);
@@ -137,16 +157,24 @@ export async function runCommand(o: RunOptions, c: RunContext): Promise<number> 
 
   let fetch: UsageFetch | undefined;
   if (c.env.AOLANGAI_NO_QUOTA_REFRESH !== "1") {
-    const ask = c.env.AOLANGAI_TEST_QUOTA_HANG ? hangingAsk(c.env.AOLANGAI_TEST_QUOTA_HANG) : createUsageFetcher({ claudePath, cwd: path.join(path.dirname(c.dbFile), "quota-probe") });
+    // Each account is asked by its own CLI; a CLI that is not installed is not asked.
+    const quotaCwd = path.join(path.dirname(c.dbFile), "quota-probe");
+    const ask = c.env.AOLANGAI_TEST_QUOTA_HANG
+      ? hangingAsk(c.env.AOLANGAI_TEST_QUOTA_HANG)
+      : createProviderFetch({
+          ...(claudePath ? { claude: createUsageFetcher({ claudePath, cwd: quotaCwd }) } : {}),
+          ...(agyPath ? { agy: createAgyUsageFetcher({ agyPath, cwd: quotaCwd }) } : {}),
+        });
     fetch = (a, signal) => ask(a, AbortSignal.any([signal, abort.signal]));
   }
 
   const caller = callerFor(o, c);
+  const account = accountFor(o, c);
   const attempt = (over: Partial<DispatchRequest>) =>
     dispatch(
       {
         repos,
-        claudePath,
+        paths: { claude: claudePath, agy: agyPath },
         ...(fetch ? { fetch } : {}),
         env: c.env,
         now: Date.now,
@@ -161,11 +189,11 @@ export async function runCommand(o: RunOptions, c: RunContext): Promise<number> 
           }
         },
       },
-      { prompt, cwd: o.cwd ?? process.cwd(), label: o.label || undefined, account: o.account, fresh: o.fresh, readOnly: o.readOnly, retryOf: o.retryOf, caller, ...over },
+      { prompt, cwd: o.cwd ?? process.cwd(), label: o.label || undefined, account, fresh: o.fresh, readOnly: o.readOnly, retryOf: o.retryOf, caller, ...over },
     );
   const refused = (e: unknown) => {
     if (!(e instanceof DispatchRefused)) throw e;
-    const detail = (id: string) => ({ usedPct: usedPct(repos.status.get(id)), reservePct: repos.accounts.get(id)?.reservePct ?? 90 });
+    const detail = (id: string) => ({ usedPct: usedPct(repos.status.get(id)), reservePct: repos.accounts.get(id)?.reservePct ?? 90, provider: providerOf(repos.accounts.get(id) ?? {}) });
     io.err(refusalLines(e.code, e.message, e.exclusions, detail, repos.settings.getLimits(), Date.now()).join("\n") + "\n");
   };
   const accountName = (r: Run) => repos.accounts.get(r.accountId)?.name ?? r.accountId;
@@ -181,7 +209,7 @@ export async function runCommand(o: RunOptions, c: RunContext): Promise<number> 
   // The account that hit its limit is now marked limited (one Claude refused is marked no-plan), so the next choice
   // leaves it out. The new run is a retry of the one that stopped, in a new session, and the app takes the stopped one
   // out of Needs you.
-  const failover = o.failover && o.account === undefined;
+  const failover = o.failover && account === undefined;
   for (let moves = 0, why = moveReason(run); failover && why && moves < MAX_FAILOVERS && !abort.signal.aborted; moves++, why = moveReason(run)) {
     io.err(failoverLine(run.id, accountName(run), why) + "\n");
     try {

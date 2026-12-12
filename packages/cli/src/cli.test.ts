@@ -63,6 +63,7 @@ beforeEach(() => {
     // vitest may itself run inside a Claude Code session; no test records it as the caller unless it sets one
     AOLANGAI_TEST_CALLER: "none",
     FAKE_CLAUDE_LOG: logFile,
+    FAKE_AGY_LOG: path.join(work, "agy-log.json"),
     TSX_TSCONFIG_PATH: TSCONFIG,
   });
   script({ lines: [init("s1"), text("working"), result("s1", "result s1")] });
@@ -281,6 +282,17 @@ describe("run", () => {
     expect(repos.runs.recent(10).map((x) => x.accountId)).toEqual(["b", "a"]);
   });
 
+  it("a Gemini account is never a failover target: exit 3 and the reasons say it runs only when named", async () => {
+    account("g", { name: "Gemini", provider: "antigravity" });
+    script(LIMIT);
+    const r = await cli(["run", "x"]);
+    expect(r.code).toBe(3);
+    expect(r.stderr).toMatch(/No account can take this run\n- Claude A: limited until .*\n- Gemini: only when named \(--account\)\n/);
+    expect(r.stderr.endsWith(NOT_TAKEN(1, "Claude A"))).toBe(true);
+    expect(repos.runs.recent(10).map((x) => [x.accountId, x.status])).toEqual([["a", "limited"]]);
+    expect(fs.existsSync(path.join(work, "agy-log.json"))).toBe(false);
+  });
+
   const NO_PLAN_TEXT = "Claude Code can't use your Claude subscription, usually because a payment is past due · Pay or renew at https://claude.ai/settings/billing";
   const NO_PLAN = { lines: [init("s1"), { type: "result", subtype: "success", is_error: true, api_error_status: 403, api_error_code: "oauth_not_allowed_for_organization", result: NO_PLAN_TEXT, session_id: "s1" }] };
   const MOVING_NO_PLAN = (n: number, name: string) => `[aolangai] run #${n} failed because account ${name} cannot use its Claude plan. Moving the task to another account.\n`;
@@ -322,6 +334,41 @@ describe("run", () => {
       expect(r.stderr).toContain("--retry-of");
     }
     expect(repos.runs.recent(10)).toHaveLength(1);
+  });
+
+  describe("--retry-of keeps the task on the provider of the run it retries", () => {
+    const GEMINI_OK = { lines: [{ event: "init", conversation_id: "c1" }, { event: "result", result: { status: "SUCCESS", response: "from gemini", conversation_id: "c1" } }] };
+    it("a retry of a Gemini run, with no --account, runs on the Gemini account and never fails over", async () => {
+      account("g", { name: "Gemini", provider: "antigravity" });
+      env.FAKE_AGY_SCRIPT = JSON.stringify(GEMINI_OK);
+      expect((await cli(["run", "x", "--account", "Gemini"])).code).toBe(0);
+      const r = await cli(["run", "x again", "--retry-of", "1"]);
+      expect(r).toMatchObject({ code: 0, stdout: "from gemini\n" });
+      expect(repos.runs.get(2)).toMatchObject({ status: "done", accountId: "g", retryOf: 1 });
+      // a limit on the Gemini retry stays on Gemini: the account counts as named, so no failover
+      env.FAKE_AGY_SCRIPT = JSON.stringify({ lines: [{ event: "result", result: { status: "ERROR", error: "RESOURCE_EXHAUSTED: quota exceeded", response: "" } }] });
+      const limited = await cli(["run", "x again", "--retry-of", "1"]);
+      expect(limited.stderr).not.toContain("Moving the task");
+      expect(repos.runs.recent(10).map((x) => x.accountId)).not.toContain("a");
+    });
+    it("a retry of a Claude run never goes to a Gemini account", async () => {
+      account("g", { name: "Gemini", provider: "antigravity" });
+      env.FAKE_AGY_SCRIPT = JSON.stringify(GEMINI_OK);
+      expect((await cli(["run", "x"])).code).toBe(0);
+      expect(repos.runs.get(1)?.accountId).toBe("a");
+      const r = await cli(["run", "x again", "--retry-of", "1"]);
+      expect(r.code).toBe(0);
+      expect(repos.runs.get(2)).toMatchObject({ accountId: "a", retryOf: 1 });
+      expect(fs.existsSync(path.join(work, "agy-log.json"))).toBe(false);
+    });
+    it("an explicit --account wins over the retried run's account", async () => {
+      account("g", { name: "Gemini", provider: "antigravity" });
+      env.FAKE_AGY_SCRIPT = JSON.stringify(GEMINI_OK);
+      expect((await cli(["run", "x", "--account", "Gemini"])).code).toBe(0);
+      const r = await cli(["run", "x again", "--retry-of", "1", "--account", "Claude A"]);
+      expect(r.code).toBe(0);
+      expect(repos.runs.get(2)).toMatchObject({ accountId: "a", retryOf: 1 });
+    });
   });
 
   it("--read-only and --new are passed on", async () => {
@@ -476,13 +523,38 @@ describe("refusals (exit 2)", () => {
     expect(r).toMatchObject({ code: 2, stdout: "", stderr: "[aolangai] A worker cannot delegate further\n" });
   });
 
-  const noClaude = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].some((d) => fs.existsSync(path.join(d, "claude")));
-  it.skipIf(noClaude)("claude is not installed", async () => {
+  const noneOf = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].some((d) => ["claude", "agy"].some((c) => fs.existsSync(path.join(d, c))));
+  const CLAUDE_GONE = "The claude command was not found on the PATH or in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, /usr/bin or /bin";
+  const AGY_GONE = "The agy command was not found on the PATH or in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, /usr/bin or /bin";
+  it.skipIf(noneOf)("neither claude nor agy is installed: exit 2 and both not-found texts", async () => {
     const home = path.join(work, "home");
     fs.mkdirSync(home);
     const r = await cli(["run", "x"], { env: { ...env, HOME: home, PATH: path.join(work, "empty") } });
-    expect(r).toMatchObject({ code: 2, stdout: "", stderr: "[aolangai] The claude command was not found on the PATH or in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, /usr/bin or /bin\n" });
+    expect(r).toMatchObject({ code: 2, stdout: "" });
+    expect(r.stderr).toContain(CLAUDE_GONE);
+    expect(r.stderr).toContain(AGY_GONE);
     expect(repos.runs.recent(5)).toEqual([]);
+  });
+
+  it.skipIf(noneOf)("only agy is installed: a named Gemini account runs, and an unnamed run says claude is not installed", async () => {
+    const home = path.join(work, "home");
+    const agyOnly = path.join(work, "agy-only");
+    fs.mkdirSync(home);
+    fs.mkdirSync(agyOnly);
+    fs.symlinkSync(fake.agyPath, path.join(agyOnly, "agy"));
+    account("g", { name: "Gemini", provider: "antigravity" });
+    const e = {
+      ...env,
+      HOME: home,
+      PATH: agyOnly,
+      FAKE_AGY_SCRIPT: JSON.stringify({ lines: [{ event: "init", conversation_id: "c1" }, { event: "result", result: { status: "SUCCESS", response: "from gemini", conversation_id: "c1" } }] }),
+    };
+    const named = await cli(["run", "x", "--account", "Gemini"], { env: e });
+    expect(named).toMatchObject({ code: 0, stdout: "from gemini\n" });
+    expect(repos.runs.get(1)).toMatchObject({ status: "done", accountId: "g", sessionId: "c1" });
+    const unnamed = await cli(["run", "x"], { env: e });
+    expect(unnamed.code).toBe(2);
+    expect(unnamed.stderr).toContain("claude not installed");
   });
 });
 

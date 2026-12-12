@@ -1,7 +1,7 @@
 export * from "./types.js";
 export { openDb, type Db } from "./store/db.js";
 export { createRepos, type Repos } from "./store/repos.js";
-export { applyClaudeConfigDir, CLAUDE_NOT_FOUND, childEnv, findExecutable, expandHome } from "./accounts/env.js";
+export { AGY_NOT_FOUND, AGY_NOT_LOGGED_IN, applyClaudeConfigDir, CLAUDE_NOT_FOUND, childEnv, findExecutable, expandHome } from "./accounts/env.js";
 export {
   selectAccount,
   folderAllowed,
@@ -13,7 +13,8 @@ export {
 } from "./accounts/select.js";
 export * from "./guards/paths.js";
 export { limitedUntil } from "./time.js";
-export { quotaFromUsageResponse, parseLimitMessage, type QuotaSnapshot } from "./status/quota.js";
+export { quotaFromAgyUsage, quotaFromUsageResponse, parseLimitMessage, type QuotaSnapshot } from "./status/quota.js";
+export { createAgyUsageFetcher, createProviderFetch, type AgyUsageFetcherOptions, type ProviderFetch } from "./status/agy-usage.js";
 export { createUsageFetcher, type QueryFn, type UsageFetch, type UsageFetcherOptions } from "./status/usage-fetcher.js";
 export { checkAccount, mergeChecked, type CheckDeps } from "./status/connection.js";
 export { POLL_BACKOFF_MS, POLL_TIMEOUT_MS, QuotaPoller, markLimited, refreshQuota, refreshStale } from "./status/quota-poller.js";
@@ -27,6 +28,8 @@ export {
   type ClaudeOutcome,
   type ClaudeRunRequest,
 } from "./runs/claude-run.js";
+export { DEFAULT_AGY_MODE, READ_ONLY_AGY_MODE, agyArgs, agyEnv, runAgy, type AgyRunRequest } from "./runs/agy-run.js";
+export { superviseProcess, type ProcessSpec, type SuperviseOptions, type WorkerLabel, type WorkerOutcome } from "./runs/supervise.js";
 export { DispatchRefused, dispatch, isNoPlanError, type DispatchDeps, type DispatchRequest, type RefuseCode } from "./runs/dispatch.js";
 export { LOST_DISPATCHER, processStart, stopAll, stopRun, sweepDeadRuns, type ControlOptions } from "./runs/control.js";
 export { MARKER, defaultInstallPaths, install, installShim, installSkill, installStatus, shimStatus, shimText, skillStatus, type CliRuntime, type FileStatus, type InstallPaths, type InstallStatus } from "./install.js";

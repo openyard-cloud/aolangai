@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { account, appState, run, status } from "../testing.js";
-import { attentionLine, canOpenTerminal, duration, lanes, latestStep, needsYou, runTitle, statusLabel } from "./runs.js";
+import { attentionLine, canOpenTerminal, duration, lanes, latestStep, needsYou, reserveWarning, runTitle, statusLabel } from "./runs.js";
 
 const NOW = new Date(2026, 10, 17, 12, 0).getTime();
 const HOUR = 3_600_000;
@@ -108,6 +108,14 @@ test("needsYou: an account with usedPct >= reservePct (the largest number of its
   const out = needsYou(s, NOW);
   expect(out).toHaveLength(1);
   expect(out[0]).toMatchObject({ kind: "reserve", usedPct: 90, account: { id: "a" } });
+});
+
+test("a Gemini account has no reserve: none in Needs you, none in the lane warning", () => {
+  const gem = account({ id: "g", name: "Gemini", provider: "antigravity", reservePct: 90 });
+  const st = status({ accountId: "g", sevenDay: { usedPct: 97 } });
+  expect(needsYou(appState({ accounts: [gem], statuses: [st] }), NOW)).toEqual([]);
+  expect(reserveWarning(gem, st)).toBeNull();
+  expect(reserveWarning({ ...gem, provider: "claude" }, st)).toBe("used 97%, over the reserve of 90%");
 });
 
 test("duration: seconds, minutes, hours", () => {

@@ -288,6 +288,15 @@ test("scanSessions: exactly 3 sessions, with the right kind, account, cwd and th
   ]);
 });
 
+test("scanSessions: a Gemini account (no config dir) never takes a session; a claude without CLAUDE_CONFIG_DIR goes to the default Claude account", async () => {
+  const gemini: Account = { ...account("g"), provider: "antigravity" };
+  const { exec } = fakeExec();
+  const sessions = await scanSessions({ accounts: [gemini, ...ACCS], excludePids: [400], selfPid: 500, uid: UID, exec, now: T0 });
+  expect(sessions!.map((x) => [x.pid, x.accountId])).toEqual([[302, undefined], [201, "d"], [200, "a"]]);
+  const only = await scanSessions({ accounts: [gemini, ACCS[1]!], excludePids: [400], selfPid: 500, uid: UID, exec, now: T0 });
+  expect(only!.find((x) => x.pid === 201)!.accountId).toBeUndefined();
+});
+
 test("scanSessions: the same startedAt is ordered by pid", async () => {
   const ps = [psLine(102, 1, 1, "-zsh"), psLine(9, 102, 5, "claude"), psLine(7, 102, 5, "claude")].join("\n");
   const { exec } = fakeExec({ ps, eww: "", lsof: "" });
@@ -548,4 +557,11 @@ test("scanSessions: when the command lines cannot be read, node sessions are mis
     return base(file, args);
   };
   expect((await scan(throwing))!.map((s) => s.pid)).toEqual([702]);
+});
+
+test("accountOf: a Gemini account without a config dir is never the default ~/.claude account", () => {
+  const gemini = { id: "g", provider: "antigravity" as const };
+  expect(accountOf(`${CMD} TERM=xterm`, [gemini, ...ACCOUNTS])).toBe("d");
+  expect(accountOf(`${CMD} TERM=xterm`, [gemini, ...ACCOUNTS.slice(1)])).toBeUndefined();
+  expect(accountOf(`${CMD} TERM=xterm`, [gemini])).toBeUndefined();
 });

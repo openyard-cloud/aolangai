@@ -85,7 +85,7 @@ describe("run lines", () => {
 });
 
 describe("refusals", () => {
-  const none = () => ({ reservePct: 90 });
+  const none = () => ({ reservePct: 90, provider: "claude" as const });
   const limits = { maxConcurrent: 4, maxRunsPerHour: 30 };
   const now = at(9, 0);
   it("simple codes", () => {
@@ -116,7 +116,7 @@ describe("refusals", () => {
       { accountId: "y", name: "Y", reason: "not-logged-in" },
       { accountId: "z", name: "Z", reason: "blocked" },
     ];
-    const lookup = (id: string) => (id === "x" ? { usedPct: 92.6, reservePct: 90 } : { reservePct: 90 });
+    const lookup = (id: string) => (id === "x" ? { usedPct: 92.6, reservePct: 90, provider: "claude" as const } : { reservePct: 90, provider: "claude" as const });
     expect(refusalLines("no-account", "No account can take this run", ex, lookup, limits, now)).toEqual([
       "[aolangai] No account can take this run",
       "- Claude B: limited until 14:00",
@@ -125,6 +125,20 @@ describe("refusals", () => {
       "- X: used 93%, over the reserve of 90%",
       "- Y: not logged in",
       "- Z: limited",
+    ]);
+  });
+  it("a Gemini account is refused with the reason it is only used when named, or the missing agy", () => {
+    const ex: Exclusion[] = [
+      { accountId: "g", name: "Gemini", reason: "named-only" },
+      { accountId: "h", name: "Gemini", reason: "not-installed" },
+      { accountId: "c", name: "Claude", reason: "not-installed" },
+    ];
+    const lookup = (id: string) => ({ reservePct: 90, provider: id === "c" ? ("claude" as const) : ("antigravity" as const) });
+    expect(refusalLines("no-account", "m", ex, lookup, limits, now)).toEqual([
+      "[aolangai] m",
+      "- Gemini: only when named (--account)",
+      "- Gemini: agy not installed",
+      "- Claude: claude not installed",
     ]);
   });
   it("a limit that ends on another day names the day: limited until 16 Jan 14:00", () => {
@@ -141,7 +155,7 @@ describe("refusals", () => {
     ]);
   });
   it("reserve without a number still reads sensibly", () => {
-    expect(refusalLines("no-account", "m", [{ accountId: "x", name: "X", reason: "reserve" }], () => ({ reservePct: 85 }), limits, now)).toEqual([
+    expect(refusalLines("no-account", "m", [{ accountId: "x", name: "X", reason: "reserve" }], () => ({ reservePct: 85, provider: "claude" as const }), limits, now)).toEqual([
       "[aolangai] m",
       "- X: over the reserve of 85%",
     ]);
@@ -261,15 +275,23 @@ describe("status", () => {
           models: [{ name: "Fable", usedPct: 40 }],
           limit: { message: "m", until: now + 10 * MIN },
           cannotRun: null,
+          provider: "claude",
           running: 1,
         },
       ],
       running: [{ id: 14, accountId: "b", account: "Claude B", cwd: "/Users/x/Projects/aolangai-test", label: "x", startedAt: now - MIN }],
     });
   });
+  it("a Gemini account is marked in the text and in the json", () => {
+    const g = acct("g", "Gemini", { provider: "antigravity" });
+    const statuses: AccountStatus[] = [{ accountId: "g", sevenDay: { usedPct: 3 } }];
+    const report = statusReport([g], statuses, [], now);
+    expect(report.accounts[0]!.provider).toBe("antigravity");
+    expect(statusText(report, now)).toEqual(["Gemini (Gemini)  accepting  week 3%  running 0"]);
+  });
   it("the json model uses null, never a missing field, for what is unknown", () => {
     const r = statusReport([acct("b", "B")], [], [run(1, "b")], now);
-    expect(r.accounts[0]).toEqual({ id: "b", name: "B", accepting: true, usedPct: null, fiveHour: null, sevenDay: null, models: [], limit: null, cannotRun: null, running: 1 });
+    expect(r.accounts[0]).toEqual({ id: "b", name: "B", accepting: true, usedPct: null, fiveHour: null, sevenDay: null, models: [], limit: null, cannotRun: null, provider: "claude", running: 1 });
     expect(r.running[0]!.label).toBeNull();
   });
 });

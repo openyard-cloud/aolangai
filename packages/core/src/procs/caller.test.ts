@@ -200,3 +200,9 @@ test("callerAccount: CLAUDE_CONFIG_DIR set to ~/.claude is never the account wit
 test("callerAccount: a literal ~ in the value is not expanded", () => {
   expect(callerAccount({ CLAUDE_CONFIG_DIR: "~/.claude-work" }, accounts)).toBeUndefined();
 });
+
+test("callerAccount: an antigravity account is never the caller, not even as the default ~/.claude account", () => {
+  const gemini = { ...account("g"), provider: "antigravity" as const };
+  expect(callerAccount({}, [gemini])).toBeUndefined();
+  expect(callerAccount({}, [gemini, account("p")])).toBe("p");
+});

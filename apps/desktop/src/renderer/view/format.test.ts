@@ -74,6 +74,13 @@ test("connectionLabel: every state, with the detail when there is one", () => {
   expect(connectionLabel({ state: "error", detail: "spawn EACCES" })).toBe("connection error: spawn EACCES");
 });
 
+test("connectionLabel: a Gemini account that cannot be started says agy, not Claude Code", () => {
+  expect(connectionLabel({ state: "not-installed" }, "antigravity")).toBe("agy not installed");
+  expect(connectionLabel({ state: "not-installed" }, "claude")).toBe("Claude Code not installed");
+  expect(connectionLabel({ state: "not-logged-in" }, "antigravity")).toBe("not logged in");
+  expect(connectionLabel({ state: "error", detail: "no answer" }, "antigravity")).toBe("connection error: no answer");
+});
+
 test("count and needsYouCount agree with the number", () => {
   expect(count(1, "run")).toBe("1 run");
   expect(count(0, "run")).toBe("0 runs");

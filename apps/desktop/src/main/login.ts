@@ -109,3 +109,22 @@ export function resumeOsascriptArgs(configDir: string | undefined, claudePath: s
 export function startOsascriptArgs(configDir: string | undefined, claudePath: string, cwd: string): string[] {
   return terminalArgs(`cd ${shellQuote(cwd)} && ${configEnvPrefix(configDir)}${shellQuote(claudePath)}`);
 }
+
+/**
+ * osascript arguments that open Terminal in `cwd` (an empty folder of the app) running `agy -p /usage`: agy starts its
+ * own login when there is none, then shows the quota. Print mode never asks to trust the folder, as an interactive agy
+ * would for the home folder. The app never sees the token.
+ */
+export function agyLoginOsascriptArgs(agyPath: string, cwd: string): string[] {
+  return terminalArgs(`cd ${shellQuote(cwd)} && ${shellQuote(agyPath)} -p /usage`);
+}
+
+/** osascript arguments that open Terminal in `cwd` and start an interactive agy (Gemini account). */
+export function agyStartOsascriptArgs(agyPath: string, cwd: string): string[] {
+  return terminalArgs(`cd ${shellQuote(cwd)} && ${shellQuote(agyPath)}`);
+}
+
+/** osascript arguments that open Terminal in the run's folder and continue its agy conversation. */
+export function agyResumeOsascriptArgs(agyPath: string, cwd: string, conversationId: string): string[] {
+  return terminalArgs(`cd ${shellQuote(cwd)} && ${shellQuote(agyPath)} --conversation ${shellQuote(conversationId)}`);
+}

@@ -1,8 +1,8 @@
-import type { Account, AccountStatus, Limits } from "../types.js";
+import { providerOf, type Account, type AccountStatus, type Limits } from "../types.js";
 import { canonicalPath, isInside } from "../guards/paths.js";
 import { expandHome } from "./env.js";
 
-export type ExclusionReason = "off" | "blocked" | "not-logged-in" | "no-plan" | "folder" | "reserve";
+export type ExclusionReason = "off" | "not-installed" | "blocked" | "not-logged-in" | "no-plan" | "folder" | "named-only" | "reserve";
 export interface Exclusion {
   accountId: string;
   name: string;
@@ -14,6 +14,8 @@ export interface Candidate {
   status?: AccountStatus;
   running: number;
   warm: boolean;
+  /** Whether the account's CLI is on this machine; only `false` excludes it. */
+  installed?: boolean;
 }
 export type Selection =
   | { ok: true; account: Account; usedPct?: number; note?: string }
@@ -42,19 +44,21 @@ function limitActive(limit: NonNullable<AccountStatus["limit"]>, now: number): b
   return limit.until !== undefined ? limit.until > now : now - limit.at < UNKNOWN_LIMIT_MS;
 }
 
-/** The first reason that applies, in this order: off, limited, not logged in, no plan, folder, reserve; `skipReserve` is for --account. */
-function exclusionOf(c: Candidate, cwd: string, now: number, skipReserve: boolean): Exclusion | undefined {
+/** The first reason that applies, in this order: off, not installed, limited, not logged in, no plan, folder, named only, reserve; `forced` (--account) skips named-only and reserve. */
+function exclusionOf(c: Candidate, cwd: string, now: number, forced: boolean): Exclusion | undefined {
   const { account, status } = c;
   const base = { accountId: account.id, name: account.name };
   if (!account.accepting) return { ...base, reason: "off" };
+  if (c.installed === false) return { ...base, reason: "not-installed" };
   if (status?.limit && limitActive(status.limit, now)) {
     return { ...base, reason: "blocked", ...(status.limit.until !== undefined ? { until: status.limit.until } : {}) };
   }
   if (status?.connection?.state === "not-logged-in") return { ...base, reason: "not-logged-in" };
   if (status?.connection?.state === "no-plan") return { ...base, reason: "no-plan" };
   if (!folderAllowed(account, cwd)) return { ...base, reason: "folder" };
+  if (!forced && providerOf(account) === "antigravity") return { ...base, reason: "named-only" };
   const used = usedPct(status);
-  if (!skipReserve && used !== undefined && used >= account.reservePct) return { ...base, reason: "reserve" };
+  if (!forced && used !== undefined && used >= account.reservePct) return { ...base, reason: "reserve" };
   return undefined;
 }
 

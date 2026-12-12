@@ -18,17 +18,32 @@ const run = (p: Partial<Omit<Run, "id">> = {}): Omit<Run, "id"> => ({
 test("accounts: add, read, update, delete; optional fields are undefined, not null", () => {
   const r = mem();
   r.accounts.insert(account());
-  expect(r.accounts.get("a1")).toEqual({ id: "a1", name: "A", accepting: false, allowedDirs: [], reservePct: 90 });
+  expect(r.accounts.get("a1")).toEqual({ id: "a1", name: "A", accepting: false, allowedDirs: [], reservePct: 90, provider: "claude" });
   const full = account({ configDir: "/cfg", model: "opus", accepting: true, allowedDirs: ["/x", "/y"], reservePct: 80, permissionMode: "acceptEdits" });
   r.accounts.update(full);
-  expect(r.accounts.get("a1")).toEqual(full);
+  expect(r.accounts.get("a1")).toEqual({ ...full, provider: "claude" });
   r.accounts.update(account()); // clears optional fields
-  expect(r.accounts.get("a1")).toEqual(account());
+  expect(r.accounts.get("a1")).toEqual({ ...account(), provider: "claude" });
   r.accounts.insert(account({ id: "a2", name: "B" }));
   expect(r.accounts.list().map((a) => a.id)).toEqual(["a1", "a2"]);
   r.accounts.delete("a1");
   expect(r.accounts.get("a1")).toBeUndefined();
   expect(r.accounts.list().map((a) => a.id)).toEqual(["a2"]);
+});
+
+test("accounts: the provider is stored, and update keeps it", () => {
+  const r = mem();
+  r.accounts.insert(account({ provider: "antigravity" }));
+  expect(r.accounts.get("a1")).toEqual(account({ provider: "antigravity" }));
+  r.accounts.update(account({ provider: "antigravity", accepting: true }));
+  expect(r.accounts.get("a1")).toEqual(account({ provider: "antigravity", accepting: true }));
+});
+
+test("accounts: an update without a provider keeps the stored one", () => {
+  const r = mem();
+  r.accounts.insert(account({ provider: "antigravity" }));
+  r.accounts.update(account({ accepting: true }));
+  expect(r.accounts.get("a1")).toEqual(account({ provider: "antigravity", accepting: true }));
 });
 
 test("status: set overwrites, get/list/delete", () => {

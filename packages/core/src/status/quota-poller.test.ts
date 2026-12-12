@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { openDb } from "../store/db.js";
 import { createRepos, type Repos } from "../store/repos.js";
 import type { Account } from "../types.js";
+import fs from "node:fs";
+import { createProviderFetch } from "./agy-usage.js";
 import { POLL_BACKOFF_MS, POLL_TIMEOUT_MS, QuotaPoller, markLimited, refreshQuota, refreshStale, type UsageFetch } from "./quota-poller.js";
 
 const NOW = Date.parse("2026-11-15T10:28:00Z");
@@ -420,6 +422,36 @@ describe("QuotaPoller", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  test("a Gemini account marked not-logged-in is never asked (each ask opens a login tab); a Claude one still is", async () => {
+    const repos = setup(["c"]);
+    repos.accounts.insert(account("g", { provider: "antigravity" }));
+    const loggedOut = { state: "not-logged-in" as const, detail: "agy is not logged in", checkedAt: 1 };
+    repos.status.set({ accountId: "g", connection: loggedOut });
+    repos.status.set({ accountId: "c", connection: { state: "not-logged-in", checkedAt: 1 } });
+    const calls: string[] = [];
+    const poller = new QuotaPoller(repos, async (a) => (calls.push(a.id), RESPONSE));
+    poller.start(INTERVAL);
+    await vi.advanceTimersByTimeAsync(INTERVAL * 3);
+    poller.stop();
+    expect(calls).toEqual(["c", "c", "c", "c"]);
+    expect(repos.status.get("g")?.connection).toEqual(loggedOut);
+  });
+
+  test("a Gemini account is asked again once it is no longer marked not-logged-in (Check or Log in cleared it)", async () => {
+    const repos = setup([]);
+    repos.accounts.insert(account("g", { provider: "antigravity" }));
+    repos.status.set({ accountId: "g", connection: { state: "not-logged-in", checkedAt: 1 } });
+    const calls: string[] = [];
+    const poller = new QuotaPoller(repos, async (a) => (calls.push(a.id), RESPONSE));
+    poller.start(INTERVAL);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toEqual([]);
+    repos.status.set({ accountId: "g", connection: { state: "connected", checkedAt: 2 } });
+    await vi.advanceTimersByTimeAsync(INTERVAL);
+    poller.stop();
+    expect(calls).toEqual(["g"]);
+  });
+
   test("accounts added later are picked up on the next tick", async () => {
     const repos = setup(["p"]);
     const calls: string[] = [];
@@ -519,3 +551,92 @@ describe("QuotaPoller", () => {
   });
 });
 
+
+describe("refreshQuota: Gemini accounts", () => {
+  const AGY = JSON.parse(fs.readFileSync(new URL("./fixtures/agy-usage.json", import.meta.url), "utf8")) as unknown;
+
+  test("an antigravity answer is read as agy's, and stored as the weekly window", async () => {
+    const repos = createRepos(openDb(":memory:"));
+    repos.accounts.insert(account("g", { provider: "antigravity" }));
+    const res = await refreshQuota(repos, async () => AGY, repos.accounts.get("g")!, () => NOW);
+    expect(res.sevenDay!.usedPct).toBeCloseTo(2.8367996, 5);
+    expect(res.sevenDay!.resetsAt).toBe(Date.parse("2026-12-14T08:15:49Z"));
+    expect(res.fiveHour).toBeUndefined();
+    expect(res.pollError).toBeUndefined();
+    expect(stored(repos, "g")!.quotaAt).toBe(NOW);
+  });
+
+  test("a claude account through the same provider fetch is unchanged, and each account gets its own provider's ask", async () => {
+    const repos = createRepos(openDb(":memory:"));
+    repos.accounts.insert(account("c"));
+    repos.accounts.insert(account("g", { provider: "antigravity" }));
+    const asked: string[] = [];
+    const fetch = createProviderFetch({
+      claude: async (a) => (asked.push(`claude:${a.id}`), RESPONSE),
+      agy: async (a) => (asked.push(`agy:${a.id}`), AGY),
+    });
+    const c = await refreshQuota(repos, fetch, repos.accounts.get("c")!, () => NOW);
+    await refreshQuota(repos, fetch, repos.accounts.get("g")!, () => NOW);
+    expect(asked).toEqual(["claude:c", "agy:g"]);
+    expect(c.fiveHour).toEqual({ usedPct: 15, resetsAt: Date.parse("2026-11-15T12:00:00Z") });
+    expect(c.sevenDay).toEqual({ usedPct: 2, resetsAt: Date.parse("2026-11-22T18:00:00Z") });
+  });
+
+  test("an answer with no numbers says so in agy's words, and keeps old numbers", async () => {
+    const repos = createRepos(openDb(":memory:"));
+    repos.accounts.insert(account("g", { provider: "antigravity" }));
+    const a = repos.accounts.get("g")!;
+    await refreshQuota(repos, async () => AGY, a, () => NOW);
+    const res = await refreshQuota(repos, async () => ({ status: "ERROR" }), a, () => NOW + 1);
+    expect(res.pollError).toBe("agy gave no quota numbers (not logged in?)");
+    expect(res.sevenDay).toBeDefined();
+  });
+
+  test("an ask that fails with 'agy is not logged in' marks the account not-logged-in; a later good answer clears it", async () => {
+    const repos = createRepos(openDb(":memory:"));
+    repos.accounts.insert(account("g", { provider: "antigravity" }));
+    const a = repos.accounts.get("g")!;
+    const res = await refreshQuota(repos, async () => Promise.reject(new Error("agy is not logged in")), a, () => NOW);
+    expect(res.pollError).toBe("Could not get quota: agy is not logged in");
+    expect(stored(repos, "g")!.connection).toEqual({ state: "not-logged-in", detail: "agy is not logged in", checkedAt: NOW });
+    await refreshQuota(repos, async () => AGY, a, () => NOW + 1);
+    expect(stored(repos, "g")!.connection).toEqual({ state: "connected", checkedAt: NOW + 1 });
+  });
+
+  test("another failed ask leaves the connection alone", async () => {
+    const repos = createRepos(openDb(":memory:"));
+    repos.accounts.insert(account("g", { provider: "antigravity" }));
+    await refreshQuota(repos, async () => Promise.reject(new Error("agy exited with code 1")), repos.accounts.get("g")!, () => NOW);
+    expect(stored(repos, "g")!.connection).toBeUndefined();
+  });
+
+  test("a missing CLI is a failed ask with its name", async () => {
+    const repos = createRepos(openDb(":memory:"));
+    repos.accounts.insert(account("g", { provider: "antigravity" }));
+    repos.accounts.insert(account("c"));
+    const fetch = createProviderFetch({ claude: async () => RESPONSE });
+    expect((await refreshQuota(repos, fetch, repos.accounts.get("g")!, () => NOW)).pollError).toBe("Could not get quota: agy not installed");
+    const onlyAgy = createProviderFetch({ agy: async () => AGY });
+    expect((await refreshQuota(repos, onlyAgy, repos.accounts.get("c")!, () => NOW)).pollError).toBe("Could not get quota: claude not installed");
+  });
+});
+
+describe("QuotaPoller: providers without a CLI", () => {
+  test("accounts of a provider with no fetcher are not asked and get no pollError", async () => {
+    const repos = createRepos(openDb(":memory:"));
+    repos.accounts.insert(account("c"));
+    repos.accounts.insert(account("g", { provider: "antigravity" }));
+    const asked: string[] = [];
+    const fetch = createProviderFetch({ agy: async (a) => (asked.push(a.id), JSON.parse(fs.readFileSync(new URL("./fixtures/agy-usage.json", import.meta.url), "utf8"))) });
+    expect(fetch.has("claude")).toBe(false);
+    expect(fetch.has("antigravity")).toBe(true);
+    const poller = new QuotaPoller(repos, fetch);
+    poller.start(60_000);
+    await vi.advanceTimersByTimeAsync(100);
+    poller.stop();
+    expect(asked).toEqual(["g"]);
+    expect(stored(repos, "c")).toBeUndefined();
+    expect(stored(repos, "g")!.sevenDay).toBeDefined();
+    expect(stored(repos, "g")!.pollError).toBeUndefined();
+  });
+});
