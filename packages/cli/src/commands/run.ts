@@ -8,6 +8,7 @@ import {
   DispatchRefused,
   createAgyUsageFetcher,
   createCursorUsageFetcher,
+  createGatewayUsageFetcher,
   createProviderFetch,
   createUsageFetcher,
   dispatch,
@@ -67,6 +68,8 @@ export interface RunContext {
   /** The Claude Code session that called this command; absent means no caller is recorded. */
   findCaller?: () => Caller | undefined;
   readStdin(): Promise<string>;
+  /** The `security` command that holds API gateway keys; default /usr/bin/security. Set by tests only (through `main`'s options). */
+  securityPath?: string;
 }
 
 export interface IdentityDeps {
@@ -117,7 +120,7 @@ function callerFor(o: RunOptions, c: RunContext): Caller | undefined {
 }
 
 /**
- * The account a run is for. A named account wins. A retry of a run on a named-only account (Gemini, Cursor) stays on it:
+ * The account a run is for. A named account wins. A retry of a run on a named-only account (Gemini, Cursor, API gateway) stays on it:
  * it is used only when named, so the retry counts as named (no failover). A retry of a Claude run is left unnamed and
  * never goes to a named-only account.
  */
@@ -166,12 +169,14 @@ export async function runCommand(o: RunOptions, c: RunContext): Promise<number> 
     // Each account is asked by its own CLI; a CLI that is not installed is not asked.
     const quotaCwd = path.join(path.dirname(c.dbFile), "quota-probe");
     const ask = c.env.AOLANGAI_TEST_QUOTA_HANG
-      ? (() => { const h = hangingAsk(c.env.AOLANGAI_TEST_QUOTA_HANG!); return createProviderFetch({ claude: h, agy: h, agent: h }); })()
+      ? (() => { const h = hangingAsk(c.env.AOLANGAI_TEST_QUOTA_HANG!); return createProviderFetch({ claude: h, agy: h, agent: h, gateway: h }); })()
       : createProviderFetch({
           ...(claudePath ? { claude: createUsageFetcher({ claudePath, cwd: quotaCwd }) } : {}),
           ...(agyPath ? { agy: createAgyUsageFetcher({ agyPath, cwd: quotaCwd }) } : {}),
           // A Cursor ask starts agent's screen (some seconds): it is made at most every 15 minutes (refreshStale).
           ...(agentPath ? { agent: createCursorUsageFetcher({ agentPath, cwd: path.join(path.dirname(c.dbFile), "cursor-probe") }) } : {}),
+          // An API gateway account is asked over HTTP (its key from the Keychain), at most every 5 minutes (refreshStale).
+          gateway: createGatewayUsageFetcher({ ...(c.securityPath ? { securityPath: c.securityPath } : {}) }),
         });
     // `has` stays on the wrapper: dispatch leaves out the accounts of a provider that has no ask (a CLI not installed).
     fetch = Object.assign((a: Account, signal: AbortSignal) => ask(a, AbortSignal.any([signal, abort.signal])), { has: ask.has });
@@ -186,6 +191,7 @@ export async function runCommand(o: RunOptions, c: RunContext): Promise<number> 
         paths: { claude: claudePath, agy: agyPath, agent: agentPath },
         ...(fetch ? { fetch } : {}),
         env: c.env,
+        ...(c.securityPath ? { securityPath: c.securityPath } : {}),
         now: Date.now,
         pid: process.pid,
         pidStart,

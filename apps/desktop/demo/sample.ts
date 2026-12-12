@@ -31,6 +31,7 @@ export const WORK = "work";
 export const SIDE_PROJECT = "side";
 export const GEMINI = "gemini";
 export const CURSOR = "cursor";
+export const GATEWAY = "gateway";
 
 const accounts: Account[] = [
   { id: PERSONAL, name: "Personal", accepting: false, allowedDirs: [], reservePct: 90 },
@@ -40,6 +41,8 @@ const accounts: Account[] = [
   { id: GEMINI, name: "Gemini", provider: "antigravity", accepting: true, allowedDirs: [], reservePct: 90 },
   // A Cursor account has no config dir either: agent keeps its own login. It takes work only when named.
   { id: CURSOR, name: "Cursor", provider: "cursor", accepting: true, allowedDirs: [], reservePct: 90 },
+  // An API gateway account runs Claude Code against a gateway (its key is in the Keychain, never in the data). It takes work only when named.
+  { id: GATEWAY, name: "Gateway", provider: "gateway", baseUrl: "https://llm.example.com", model: "deepseek-flash", accepting: true, allowedDirs: [], reservePct: 90 },
 ];
 
 function statuses(now: number): AccountStatus[] {
@@ -84,6 +87,14 @@ function statuses(now: number): AccountStatus[] {
       ],
       onDemand: false,
       quotaAt: now - 6 * MIN,
+      connection,
+    },
+    {
+      // The gateway's budgets in dollars: a weekly one and a monthly one (a Month row).
+      accountId: GATEWAY,
+      sevenDay: { usedPct: 20, resetsAt: dayAt(now, 3, 8), spentUsd: 0.8, budgetUsd: 4 },
+      models: [{ name: "Month", usedPct: 21, resetsAt: dayAt(now, 11, 8), spentUsd: 2.1, budgetUsd: 10 }],
+      quotaAt: now - 3 * MIN,
       connection,
     },
   ];
@@ -266,6 +277,29 @@ function runs(now: number): Run[] {
       createdAt: now - 262 * MIN,
       finishedAt: now - 260 * MIN,
     },
+    {
+      ...base,
+      id: 40,
+      label: "changelog check",
+      prompt: "Compare CHANGELOG.md with the commits since v2.2.0 and list what is missing. Do not change any file.",
+      cwd: APP,
+      accountId: GATEWAY,
+      sessionId: "demo-session-40",
+      ...from(now, APP_SESSION),
+      readOnly: true,
+      primaryWorker: true,
+      status: "done",
+      result: lines(
+        "Two commits since v2.2.0 are not in `CHANGELOG.md`:",
+        "",
+        "- `3f9a1c2` Fix the date picker on Safari",
+        "- `b71d0e4` Add the `--since` flag",
+      ),
+      inputTokens: 14_320,
+      outputTokens: 780,
+      createdAt: now - 330 * MIN,
+      finishedAt: now - 328 * MIN,
+    },
   ];
 }
 
@@ -337,6 +371,7 @@ const STEPS: Record<number, Step[]> = {
     say("The migration and the model change are ready, not applied."),
   ],
   41: [tool("grep(TODO|FIXME)"), tool("read(src/parser.ts)"), tool("read(src/config.ts)")],
+  40: [tool("Run: git log --oneline v2.2.0..HEAD"), tool("Read CHANGELOG.md")],
   42: [tool("Read README.md"), tool("Search: --out"), tool("Read config.ts"), tool("Read api.md")],
   45: [tool("Run: git log --oneline v2.2.0..HEAD"), tool("Read CHANGELOG.md"), tool("Edit CHANGELOG.md")],
   44: [

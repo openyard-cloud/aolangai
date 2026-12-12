@@ -78,3 +78,8 @@ function isExecutable(p: string): boolean {
     return false;
   }
 }
+
+/** What an API gateway account without a saved key is refused with (a run), rejected with (a quota ask) and shown (Check). */
+export const NO_KEY = "No API key saved for this account";
+/** What a quota ask or a Check rejects with when the gateway answers 401 or 403 to the key. */
+export const GATEWAY_REFUSED = "The gateway refused the key";

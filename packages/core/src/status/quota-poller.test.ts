@@ -3,6 +3,7 @@ import { openDb } from "../store/db.js";
 import { createRepos, type Repos } from "../store/repos.js";
 import type { Account } from "../types.js";
 import fs from "node:fs";
+import { GATEWAY_REFUSED, NO_KEY } from "../accounts/env.js";
 import { createProviderFetch } from "./agy-usage.js";
 import { CURSOR_ASK_EVERY_MS, CURSOR_POLL_TIMEOUT_MS, POLL_BACKOFF_MS, POLL_TIMEOUT_MS, QuotaPoller, markLimited, refreshQuota, refreshStale, type UsageFetch } from "./quota-poller.js";
 
@@ -803,5 +804,119 @@ describe("Cursor accounts", () => {
     repos.status.set({ accountId: "u", quotaAt: NOW - 20 * MIN, pollError: "x", pollErrorAt: NOW - 10 * MIN });
     await refreshStale(repos, fetch, [a], 2 * MIN, () => NOW);
     expect(calls).toEqual(["u"]);
+  });
+});
+
+describe("API gateway accounts", () => {
+  const KEY_INFO = JSON.parse(fs.readFileSync(new URL("./fixtures/gateway-key-info.json", import.meta.url), "utf8")) as { info: Record<string, unknown> };
+  const info = (week: number, month: number) => ({ ...KEY_INFO, info: { ...KEY_INFO.info, budget_limits_usage: { "7d": { current_spend: week }, "30d": { current_spend: month } } } });
+  const WEEK_END = Date.parse("2026-12-13T17:00:00+00:00");
+  const MONTH_END = Date.parse("2026-12-31T17:00:00+00:00");
+  const MIN = 60_000;
+  const gwRepos = (ids: string[] = []) => {
+    const repos = setup(ids);
+    repos.accounts.insert(account("g", { provider: "gateway", baseUrl: "https://llm.example.com", model: "deepseek-flash" }));
+    return repos;
+  };
+
+  test("the answer is read as /key/info: Week and Month budgets with dollars, not Claude's rate limits", async () => {
+    const repos = gwRepos();
+    const res = await refreshQuota(repos, createProviderFetch({ claude: async () => RESPONSE, gateway: async () => info(1, 2.5) }), repos.accounts.get("g")!, () => NOW);
+    expect(res.sevenDay).toEqual({ usedPct: 25, resetsAt: WEEK_END, spentUsd: 1, budgetUsd: 4 });
+    expect(res.models).toEqual([{ name: "Month", usedPct: 25, resetsAt: MONTH_END, spentUsd: 2.5, budgetUsd: 10 }]);
+    expect(res.fiveHour).toBeUndefined();
+    expect(res.quotaAt).toBe(NOW);
+    expect(res.limit).toBeUndefined();
+  });
+
+  test("a budget used up limits the account until its reset; a later read under budget frees it", async () => {
+    const repos = gwRepos();
+    const a = repos.accounts.get("g")!;
+    const full = await refreshQuota(repos, async () => info(4, 2), a, () => NOW);
+    expect(full.limit).toEqual({ message: "Out of weekly budget", until: WEEK_END, at: NOW });
+    const freed = await refreshQuota(repos, async () => info(1, 2), a, () => NOW + 1);
+    expect(freed.limit).toBeUndefined();
+  });
+
+  test("an answer that is not /key/info keeps the old numbers and says the numbers could not be read", async () => {
+    const repos = gwRepos();
+    const a = repos.accounts.get("g")!;
+    await refreshQuota(repos, async () => info(1, 2), a, () => NOW);
+    const res = await refreshQuota(repos, async () => ({ info: { budget_limits: [] } }), a, () => NOW + 1);
+    expect(res.pollError).toBe("The gateway reports no budgets for this key");
+    expect(res.sevenDay?.usedPct).toBe(25);
+  });
+
+  test("no saved key marks the account not-logged-in with the no-key text; a good answer clears it", async () => {
+    const repos = gwRepos();
+    const a = repos.accounts.get("g")!;
+    const res = await refreshQuota(repos, async () => Promise.reject(new Error(NO_KEY)), a, () => NOW);
+    expect(res.pollError).toBe(`Could not get quota: ${NO_KEY}`);
+    expect(stored(repos, "g")!.connection).toEqual({ state: "not-logged-in", detail: NO_KEY, checkedAt: NOW });
+    await refreshQuota(repos, async () => info(1, 2), a, () => NOW + 1);
+    expect(stored(repos, "g")!.connection).toEqual({ state: "connected", checkedAt: NOW + 1 });
+  });
+
+  test("a refused key is a connection error with the refusal text; a good answer clears it", async () => {
+    const repos = gwRepos();
+    const a = repos.accounts.get("g")!;
+    await refreshQuota(repos, async () => Promise.reject(new Error(GATEWAY_REFUSED)), a, () => NOW);
+    expect(stored(repos, "g")!.connection).toEqual({ state: "error", detail: GATEWAY_REFUSED, checkedAt: NOW });
+    await refreshQuota(repos, async () => info(1, 2), a, () => NOW + 1);
+    expect(stored(repos, "g")!.connection).toEqual({ state: "connected", checkedAt: NOW + 1 });
+  });
+
+  test("a Check error (did not answer, could not get the usage) is cleared by the next good gateway answer; a Claude account's error is not", async () => {
+    const repos = gwRepos(["c"]);
+    const a = repos.accounts.get("g")!;
+    for (const detail of ["The gateway did not answer in 15 s", "Could not get the gateway's usage"]) {
+      repos.status.set({ accountId: "g", connection: { state: "error", detail, checkedAt: NOW - 1 } });
+      await refreshQuota(repos, async () => info(1, 2), a, () => NOW);
+      expect(stored(repos, "g")!.connection).toEqual({ state: "connected", checkedAt: NOW });
+    }
+    repos.status.set({ accountId: "c", connection: { state: "error", detail: "Could not read the output of claude auth status", checkedAt: NOW - 1 } });
+    await refreshQuota(repos, async () => RESPONSE, repos.accounts.get("c")!, () => NOW);
+    expect(stored(repos, "c")!.connection?.state).toBe("error");
+  });
+
+  test("any other failure keeps the connection as it was", async () => {
+    const repos = gwRepos();
+    const a = repos.accounts.get("g")!;
+    await refreshQuota(repos, async () => Promise.reject(new Error("Could not get the gateway's usage")), a, () => NOW);
+    expect(stored(repos, "g")!.connection).toBeUndefined();
+    expect(stored(repos, "g")!.pollError).toBe("Could not get quota: Could not get the gateway's usage");
+  });
+
+  test("a Claude account rejecting with the gateway's words is not touched (only the gateway's own ask says so)", async () => {
+    const repos = setup(["c"]);
+    await refreshQuota(repos, async () => Promise.reject(new Error(NO_KEY)), repos.accounts.get("c")!, () => NOW);
+    expect(stored(repos, "c")!.connection).toBeUndefined();
+  });
+
+  test("the poller asks a gateway account at most every 5 minutes; a not-logged-in one is still asked (a saved key shows up by itself)", async () => {
+    const repos = gwRepos(["c"]);
+    const calls: string[] = [];
+    const fetch = createProviderFetch({ claude: async (a) => (calls.push(a.id), RESPONSE), gateway: async (a) => (calls.push(a.id), info(1, 2)) });
+    repos.status.set({ accountId: "g", connection: { state: "not-logged-in", detail: NO_KEY, checkedAt: 1 } });
+    const poller = new QuotaPoller(repos, fetch);
+    poller.start(MIN);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(calls).toEqual(["c", "g"]);
+    await vi.advanceTimersByTimeAsync(4 * MIN);
+    expect(calls.filter((x) => x === "g")).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(MIN);
+    expect(calls.filter((x) => x === "g")).toHaveLength(2);
+    expect(stored(repos, "g")!.connection).toMatchObject({ state: "connected" });
+    poller.stop();
+  });
+
+  test("without a gateway ask the poller leaves the account alone", async () => {
+    const repos = gwRepos();
+    const calls: string[] = [];
+    const poller = new QuotaPoller(repos, createProviderFetch({ claude: async (a) => (calls.push(a.id), RESPONSE) }));
+    poller.start(MIN);
+    await vi.advanceTimersByTimeAsync(10 * MIN);
+    poller.stop();
+    expect(calls).toEqual([]);
   });
 });

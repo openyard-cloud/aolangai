@@ -1,6 +1,8 @@
 // Runs the command as a child process from source (node --import tsx), against a temp database and the fake claude.
 // Tests set FAKE_CLAUDE_* on process.env, so they run serially (vitest's default).
 import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
@@ -9,6 +11,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createRepos, openDb, processStart, type Account, type Caller, type Repos, type Run } from "@aolangai/core";
 import { installFakeClaude, type FakeClaude } from "../../core/src/testing/fake-claude.js";
+import { installFakeSecurity, type FakeSecurity } from "../../core/src/testing/fake-security.js";
+import { main } from "./main.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ENTRY = path.join(here, "index.ts");
@@ -281,6 +285,101 @@ describe("run", () => {
     expect(named.code).toBe(3);
     expect(named.stderr).not.toContain("Moving the task");
     expect(repos.runs.recent(10).map((x) => x.accountId)).toEqual(["b", "a"]);
+  });
+
+  describe("API gateway accounts, in this process with a fake security (the real Keychain is never touched)", () => {
+    let sec: FakeSecurity;
+    beforeAll(() => { sec = installFakeSecurity(); });
+    afterAll(() => sec.cleanup());
+    const gatewayRun = async (keys: Record<string, string> = {}): Promise<{ code: number; stdout: string; stderr: string }> => {
+      fs.writeFileSync(sec.store, JSON.stringify(keys));
+      fs.writeFileSync(sec.log, "");
+      // the command and the fake security read their settings from this process's environment, as they do when spawned
+      Object.assign(process.env, env, sec.env);
+      const signals = new Map((["SIGINT", "SIGTERM", "SIGHUP"] as const).map((s) => [s, process.listeners(s)]));
+      let stdout = "";
+      let stderr = "";
+      try {
+        const code = await main(["run", "x", "--account", "API"], { ...process.env }, { out: (t) => void (stdout += t), err: (t) => void (stderr += t) }, { securityPath: sec.securityPath });
+        return { code, stdout, stderr };
+      } finally {
+        // the run command keeps its stop handlers until the process exits; this process goes on
+        for (const [s, keep] of signals) for (const l of process.listeners(s)) if (!keep.includes(l)) process.removeListener(s, l);
+      }
+    };
+
+    it("a named run with no key saved is refused: the text on stderr, exit 2, no run, claude not started", async () => {
+      account("g", { name: "API", provider: "gateway", baseUrl: "https://gw.example.com", model: "deepseek-flash" });
+      const r = await gatewayRun();
+      expect(r).toEqual({ code: 2, stdout: "", stderr: "[aolangai] No API key saved for this account\n" });
+      expect(repos.runs.recent(5)).toEqual([]);
+      expect(fs.existsSync(logFile)).toBe(false);
+      expect(sec.calls().map((c) => c.argv)).toEqual([["find-generic-password", "-s", "aolangai.key.g", "-a", "aolangai", "-w"]]);
+    });
+
+    it("with a key saved it runs claude with the gateway env; the key is in the child's env only", async () => {
+      account("g", { name: "API", provider: "gateway", baseUrl: "https://gw.example.com", model: "deepseek-flash" });
+      const r = await gatewayRun({ "aolangai.key.g": "sk-test-123" });
+      expect(r).toMatchObject({ code: 0, stdout: "result s1\n" });
+      expect(r.stderr).not.toContain("sk-test-123");
+      const log = JSON.parse(fs.readFileSync(logFile, "utf8")) as { argv: string[]; env: Record<string, string> };
+      expect(JSON.stringify(log.argv)).not.toContain("sk-test-123");
+      expect(log.env).toMatchObject({ ANTHROPIC_AUTH_TOKEN: "sk-test-123", ANTHROPIC_BASE_URL: "https://gw.example.com", ANTHROPIC_MODEL: "deepseek-flash" });
+      expect(JSON.stringify(repos.runs.recent(5))).not.toContain("sk-test-123");
+    });
+  });
+
+  describe("API gateway accounts with the quota refresh on (a local gateway, a fake security)", () => {
+    let sec: FakeSecurity;
+    let gw: http.Server;
+    let base: string;
+    let status: number;
+    let seen: { url: string; auth: string | undefined }[];
+    beforeAll(async () => {
+      sec = installFakeSecurity();
+      gw = http.createServer((req, res) => {
+        seen.push({ url: req.url ?? "", auth: req.headers.authorization });
+        res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify({ info: { budget_limits: [{ budget_duration: "7d", max_budget: 4, reset_at: "2026-12-13T17:00:00+00:00" }], budget_limits_usage: { "7d": { current_spend: 1 } } } }));
+      });
+      await new Promise<void>((r) => gw.listen(0, "127.0.0.1", r));
+      base = `http://127.0.0.1:${(gw.address() as AddressInfo).port}`;
+    });
+    afterAll(async () => {
+      sec.cleanup();
+      gw.closeAllConnections();
+      await new Promise((r) => gw.close(r));
+    });
+    const run = async (): Promise<number> => {
+      seen = [];
+      fs.writeFileSync(sec.store, JSON.stringify({ "aolangai.key.g": "sk-test-123" }));
+      delete env.AOLANGAI_NO_QUOTA_REFRESH;
+      Object.assign(process.env, env, sec.env);
+      const signals = new Map((["SIGINT", "SIGTERM", "SIGHUP"] as const).map((s) => [s, process.listeners(s)]));
+      try {
+        return await main(["run", "x", "--account", "API"], { ...process.env }, { out: () => undefined, err: () => undefined }, { securityPath: sec.securityPath });
+      } finally {
+        for (const [s, keep] of signals) for (const l of process.listeners(s)) if (!keep.includes(l)) process.removeListener(s, l);
+      }
+    };
+
+    it("the run asks the gateway's /key/info with the saved key first and stores the budget numbers", async () => {
+      account("g", { name: "API", provider: "gateway", baseUrl: base, model: "deepseek-flash" });
+      repos.status.set({ accountId: "g", sevenDay: { usedPct: 2 }, quotaAt: Date.now() - 60 * 60_000 }); // old numbers: asked again
+      status = 200;
+      expect(await run()).toBe(0);
+      expect(seen).toEqual([{ url: "/key/info", auth: "Bearer sk-test-123" }]);
+      expect(repos.status.get("g")?.sevenDay).toMatchObject({ usedPct: 25, spentUsd: 1, budgetUsd: 4 });
+    });
+
+    it("a gateway that refuses the key: the ask fails with the fixed text, the key is nowhere in what is stored", async () => {
+      account("g", { name: "API", provider: "gateway", baseUrl: base, model: "deepseek-flash" });
+      repos.status.set({ accountId: "g", sevenDay: { usedPct: 2 }, quotaAt: Date.now() - 60 * 60_000 });
+      status = 401;
+      await run();
+      expect(seen).toHaveLength(1);
+      expect(repos.status.get("g")).toMatchObject({ pollError: "Could not get quota: The gateway refused the key", connection: { state: "error", detail: "The gateway refused the key" } });
+      expect(JSON.stringify(repos.status.list())).not.toContain("sk-test-123");
+    });
   });
 
   it("a named Cursor run goes to agent: the prompt on stdin, the answer on stdout, a second run resumes the session", async () => {

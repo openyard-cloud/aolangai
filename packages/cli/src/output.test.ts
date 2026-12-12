@@ -127,6 +127,18 @@ describe("refusals", () => {
       "- Z: limited",
     ]);
   });
+  it("a gateway account without a key (marked not logged in) is refused as no API key saved; Claude's wording is unchanged", () => {
+    const ex: Exclusion[] = [
+      { accountId: "g", name: "API", reason: "not-logged-in" },
+      { accountId: "c", name: "Claude", reason: "not-logged-in" },
+    ];
+    const lookup = (id: string) => ({ reservePct: 90, provider: id === "g" ? ("gateway" as const) : ("claude" as const) });
+    expect(refusalLines("no-account", "Account API cannot take this run", ex, lookup, limits, now)).toEqual([
+      "[aolangai] Account API cannot take this run",
+      "- API: no API key saved",
+      "- Claude: not logged in",
+    ]);
+  });
   it("a Gemini account is refused with the reason it is only used when named, or the missing agy", () => {
     const ex: Exclusion[] = [
       { accountId: "g", name: "Gemini", reason: "named-only" },
@@ -144,6 +156,13 @@ describe("refusals", () => {
   it("an account of an unknown provider names the provider, without crashing", () => {
     const ex: Exclusion[] = [{ accountId: "x", name: "Odd", reason: "not-installed" }];
     expect(refusalLines("no-account", "m", ex, () => ({ reservePct: 90, provider: "mystery" as never }), limits, now)).toEqual(["[aolangai] m", "- Odd: mystery not installed"]);
+  });
+  it("a refusal for a missing API key says so in one line", () => {
+    expect(refusalLines("no-key", "No API key saved for this account", undefined, none, limits, now)).toEqual(["[aolangai] No API key saved for this account"]);
+  });
+  it("an API gateway account that is not installed names claude", () => {
+    const ex: Exclusion[] = [{ accountId: "g", name: "API", reason: "not-installed" }];
+    expect(refusalLines("no-account", "m", ex, () => ({ reservePct: 90, provider: "gateway" as const }), limits, now)).toEqual(["[aolangai] m", "- API: claude not installed"]);
   });
   it("a Cursor account that is not installed names agent", () => {
     const ex: Exclusion[] = [{ accountId: "u", name: "Cursor", reason: "not-installed" }];
@@ -246,6 +265,12 @@ describe("status", () => {
       "D  accepting  5h 10%  running 0",
     ]);
   });
+  it("a gateway account marked not logged in says no API key saved, in text; JSON keeps not-logged-in", () => {
+    const g: Account = { id: "g", name: "API", provider: "gateway", baseUrl: "https://llm.example.com", model: "m", accepting: true, allowedDirs: [], reservePct: 90 };
+    const report = statusReport([g], [{ accountId: "g", connection: { state: "not-logged-in", checkedAt: now } }], [], now);
+    expect(report.accounts[0]!.cannotRun).toBe("not-logged-in");
+    expect(statusText(report, now)).toEqual(["API (API)  accepting  no data yet  no API key saved  running 0"]);
+  });
   it("a limit that ends on another day names the day", () => {
     const statuses: AccountStatus[] = [{ accountId: "b", sevenDay: { usedPct: 100 }, limit: { message: "m", until: new Date(2030, 0, 18, 8, 0).getTime(), at: now - MIN } }];
     expect(statusText(statusReport([acct("b", "B")], statuses, [], now), now)).toEqual(["B  accepting  week 100%  limited until 18 Jan 08:00  running 0"]);
@@ -303,6 +328,12 @@ describe("status", () => {
     const report = statusReport([c], [{ accountId: "c", sevenDay: { usedPct: 3 } }], [], now);
     expect(report.accounts[0]!.provider).toBe("cursor");
     expect(statusText(report, now)).toEqual(["Cursor (Cursor)  accepting  week 3%  running 0"]);
+  });
+  it("an API gateway account is marked (API) in the text and in the json", () => {
+    const g = acct("g", "Gateway", { provider: "gateway" });
+    const report = statusReport([g], [{ accountId: "g", sevenDay: { usedPct: 3 }, models: [{ name: "Month", usedPct: 21 }] }], [], now);
+    expect(report.accounts[0]!.provider).toBe("gateway");
+    expect(statusText(report, now)).toEqual(["Gateway (API)  accepting  week 3% · Month 21%  running 0"]);
   });
   it("the json model uses null, never a missing field, for what is unknown", () => {
     const r = statusReport([acct("b", "B")], [], [run(1, "b")], now);

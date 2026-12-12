@@ -268,3 +268,13 @@ test("settings: a corrupt or malformed recentDirs value reads as empty, the next
   r.settings.addRecentDir("a1", "/new");
   expect(r.settings.getRecentDirs("a1")).toEqual(["/new"]);
 });
+
+test("accounts: a gateway account keeps its base URL; an update without one clears it", () => {
+  const r = mem();
+  const g = account({ provider: "gateway", baseUrl: "https://gw.example.com", model: "deepseek-flash" });
+  r.accounts.insert(g);
+  expect(r.accounts.get("a1")).toEqual(g);
+  r.accounts.update({ ...g, baseUrl: undefined });
+  expect(r.accounts.get("a1")!.baseUrl).toBeUndefined();
+  expect(r.accounts.get("a1")).not.toHaveProperty("baseUrl");
+});

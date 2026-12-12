@@ -73,14 +73,17 @@ export interface OpenSession {
 /** What the renderer may ask the main process. */
 export interface AppApi {
   getState(): Promise<AppState>;
-  saveAccount(a: Omit<Account, "id"> & { id?: string }): Promise<Account>;
+  /** `apiKey` (an API gateway account's key, only when typed) goes to the Keychain and nowhere else; it is never returned, stored or shown again. */
+  saveAccount(a: Omit<Account, "id"> & { id?: string; apiKey?: string }): Promise<Account>;
   /** Refuses while the account has a running run. */
   deleteAccount(id: string): Promise<void>;
   checkAccount(id: string): Promise<ConnectionStatus>;
+  /** The model ids an API gateway account's gateway lists (`GET <base>/v1/models` with its saved key); rejects when there is no key or the gateway does not answer. */
+  gatewayModels(id: string): Promise<string[]>;
   loginAccount(id: string): Promise<void>;
-  /** Asks for a folder, then opens Terminal there on an interactive Claude Code session (agy for a Gemini account, agent for a Cursor one) under this account. */
+  /** Asks for a folder, then opens Terminal there on an interactive Claude Code session (agy for a Gemini account, agent for a Cursor one, claude with the gateway env for an API gateway one) under this account. */
   openAccountTerminal(id: string): Promise<void>;
-  /** Opens <configDir>/settings.json in the default editor; for a Gemini account ~/.gemini/antigravity-cli/settings.json (made as {} when missing), for a Cursor account ~/.cursor/cli-config.json (never made). */
+  /** Opens <configDir>/settings.json in the default editor; for a Gemini account ~/.gemini/antigravity-cli/settings.json (made as {} when missing), for a Cursor account ~/.cursor/cli-config.json (never made); an API gateway account's profile folder has a settings.json like Claude's. */
   openAccountSettings(id: string): Promise<void>;
   runEvents(runId: number): Promise<RunEvent[]>;
   stopRun(id: number): Promise<void>;
@@ -109,6 +112,7 @@ export const API_METHODS = [
   "saveAccount",
   "deleteAccount",
   "checkAccount",
+  "gatewayModels",
   "loginAccount",
   "openAccountTerminal",
   "openAccountSettings",

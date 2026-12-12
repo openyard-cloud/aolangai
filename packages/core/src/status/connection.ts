@@ -1,7 +1,7 @@
 import { providerInfo } from "../providers.js";
 import { providerOf, type ConnectionState, type ConnectionStatus, type Account } from "../types.js";
 import { quotaFromAgyUsage } from "./quota.js";
-import { AGENT_NOT_FOUND, AGY_NOT_FOUND, AGY_NOT_LOGGED_IN, CLAUDE_NOT_FOUND, childEnv } from "../accounts/env.js";
+import { AGENT_NOT_FOUND, AGY_NOT_FOUND, AGY_NOT_LOGGED_IN, CLAUDE_NOT_FOUND, NO_KEY, childEnv } from "../accounts/env.js";
 import { cursorProbeEnv } from "./cursor-usage.js";
 
 export interface CheckDeps {
@@ -9,6 +9,8 @@ export interface CheckDeps {
   which(cmd: string): string | null;
   /** Asks agy for its quota (`agy /usage`) as this account; `signal` abandons a hung ask. Needed to check a Gemini account. */
   agyUsage?: (a: Account, signal: AbortSignal) => Promise<unknown>;
+  /** Asks the account's gateway for its key info (`GET <base>/key/info`); `signal` abandons a hung ask. Needed to check an API gateway account. */
+  gatewayUsage?: (a: Account, signal: AbortSignal) => Promise<unknown>;
   /** How long agy (or `agent status`) has to answer. Default 15 s; tests shorten it. */
   limitMs?: number;
 }
@@ -30,6 +32,7 @@ export function mergeChecked(prev: ConnectionStatus | undefined, checked: Connec
 /** Checks whether an account can run, without ever sending a prompt to a model. */
 export async function checkAccount(account: Account, deps: CheckDeps): Promise<ConnectionStatus> {
   const { cli } = providerInfo(account);
+  if (providerOf(account) === "gateway") return checkGateway(account, deps);
   if (cli === "agy") return checkAgy(account, deps);
   if (cli === "agent") return checkCursor(account, deps);
   if (cli === "none") return status("not-installed", `Unknown provider "${providerOf(account)}"`);
@@ -44,6 +47,37 @@ export async function checkAccount(account: Account, deps: CheckDeps): Promise<C
     return status("error", "Could not read the output of claude auth status");
   } catch (e) {
     return status("error", e instanceof SyntaxError ? "Could not read the output of claude auth status" : e instanceof Error ? e.message : String(e));
+  }
+}
+
+/**
+ * An API gateway account is connected when the gateway answers its key info for the saved key (what a quota poll asks
+ * too); the detail is the model. It runs on `claude`, so claude must be installed. Never sends a prompt.
+ */
+async function checkGateway(account: Account, deps: CheckDeps): Promise<ConnectionStatus> {
+  if (!deps.which("claude")) return status("not-installed", CLAUDE_NOT_FOUND);
+  if (!deps.gatewayUsage) return status("error", "The gateway usage check is not available");
+  const limitMs = deps.limitMs ?? CHECK_LIMIT_MS;
+  const ac = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const TIMEOUT = Symbol("timeout");
+  try {
+    const out = await Promise.race([
+      deps.gatewayUsage(account, ac.signal),
+      new Promise<typeof TIMEOUT>((resolve) => {
+        timer = setTimeout(() => (resolve(TIMEOUT), ac.abort()), limitMs);
+      }),
+    ]);
+    // The limit covers the whole ask, including the Keychain read that comes first.
+    if (out === TIMEOUT) return status("error", `The gateway did not answer in ${Math.ceil(limitMs / 1000)} s (reading the key counts too)`);
+    const known = typeof out === "object" && out !== null && typeof (out as { info?: unknown }).info === "object" && (out as { info?: unknown }).info !== null && !Array.isArray((out as { info?: unknown }).info);
+    return known ? status("connected", account.model) : status("error", "Could not get the gateway's usage");
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    return message === NO_KEY ? status("not-logged-in", NO_KEY) : status("error", message);
+  } finally {
+    clearTimeout(timer);
+    ac.abort(); // harmless once the ask is over
   }
 }
 

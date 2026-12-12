@@ -1,5 +1,5 @@
 import path from "node:path";
-import { PROVIDERS, normalizeConfigDir, providerInfo, providerOf, type Account } from "@aolangai/core";
+import { PROVIDERS, gatewayUrl, normalizeConfigDir, providerInfo, providerOf, type Account } from "@aolangai/core";
 
 export { normalizeConfigDir };
 
@@ -33,8 +33,10 @@ export function cleanAccount(input: AccountInput, others: Account[], existing?: 
   const provider = providerOf(input);
   if (!Object.prototype.hasOwnProperty.call(PROVIDERS, provider)) throw new Error(`Unknown provider "${String(provider)}"`);
   const info = PROVIDERS[provider];
-  // A provider with no Claude config dir keeps one login of its own (agy, agent), so it has one account.
-  if (!info.claudeConfigDir && others.some((o) => providerOf(o) === provider)) throw new Error(`Only one ${info.short ?? info.label} account is supported`);
+  // A provider with no Claude config dir keeps one login of its own (agy, agent), so it has one account; so does the API gateway (one key, one budget).
+  if ((!info.claudeConfigDir || provider === "gateway") && others.some((o) => providerOf(o) === provider)) {
+    throw new Error(`Only one ${provider === "gateway" ? info.label : (info.short ?? info.label)} account is supported`);
+  }
 
   // Such an account has no config dir and cannot clash on one.
   let configDir: string | undefined;
@@ -49,6 +51,11 @@ export function cleanAccount(input: AccountInput, others: Account[], existing?: 
   }
 
   const model = input.model?.trim() || undefined;
+  let baseUrl: string | undefined;
+  if (provider === "gateway") {
+    baseUrl = gatewayUrl(input.baseUrl);
+    if (model === undefined) throw new Error("The API gateway account needs a model");
+  }
   const permissionMode = input.permissionMode?.trim() || undefined;
   if (permissionMode !== undefined && permissionMode !== existing?.permissionMode?.trim()) {
     if (info.modes === null) throw new Error(`${info.label} has no permission mode to choose`);
@@ -59,6 +66,7 @@ export function cleanAccount(input: AccountInput, others: Account[], existing?: 
     provider,
     ...(configDir !== undefined ? { configDir } : {}),
     ...(model !== undefined ? { model } : {}),
+    ...(baseUrl !== undefined ? { baseUrl } : {}),
     allowedDirs,
     reservePct,
     ...(permissionMode !== undefined ? { permissionMode } : {}),

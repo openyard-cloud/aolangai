@@ -259,3 +259,34 @@ test("a Cursor lane whose agent is missing says agent not installed", () => {
   expect(h).toContain("agent not installed");
   expect(h).not.toContain("Claude Code not installed");
 });
+
+test("an API gateway lane: API tag, Week and Month dollar rows, the claude tooltip, no Log in button", () => {
+  const h = html({
+    accounts: [account({ name: "G", provider: "gateway", model: "deepseek-flash" })],
+    statuses: [status({ sevenDay: { usedPct: 25, spentUsd: 1, budgetUsd: 4, resetsAt: at(15, 8) }, models: [{ name: "Month", usedPct: 5, spentUsd: 1, budgetUsd: 20 }], quotaAt: NOW, connection: { state: "connected", checkedAt: NOW } })],
+  });
+  expect(h).toMatch(/<span class="lane-provider">API<\/span>/);
+  expect(h).toContain("deepseek-flash");
+  for (const row of ["Week", "Month"]) expect(h).toContain(`<span class="quota-label">${row}</span>`);
+  expect(h).toContain("$1.00 / $4.00 · reset");
+  expect(h).toContain("$1.00 / $20.00");
+  expect(h).toContain('title="Open Terminal and run Claude Code on this account"');
+  expect(h).not.toContain("Log in");
+  expect(h).not.toContain("Not logged in");
+});
+
+test("an API gateway lane without a saved key (not logged in) says so and where to add it, without a Log in button", () => {
+  const stored = html({ accounts: [account({ provider: "gateway" })], statuses: [status({ connection: { state: "not-logged-in", detail: "No API key saved for this account", checkedAt: NOW } })] });
+  expect(stored).toContain('<div class="lane-note warn">No API key saved for this account. Edit the account to add it</div>');
+  const bare = html({ accounts: [account({ provider: "gateway" })], statuses: [status({ connection: { state: "not-logged-in", checkedAt: NOW } })] });
+  expect(bare).toContain("No API key saved for this account. Edit the account to add it");
+  for (const h of [stored, bare]) {
+    expect(h).not.toContain("Log in");
+    expect(h).not.toContain("Not logged in");
+  }
+});
+
+test("an API gateway lane whose key is missing or refused shows what the check said", () => {
+  const h = html({ accounts: [account({ provider: "gateway" })], statuses: [status({ connection: { state: "error", detail: "No API key saved for this account", checkedAt: NOW } })] });
+  expect(h).toContain("No API key saved for this account");
+});

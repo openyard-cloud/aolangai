@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { AUTO_CONFIG_DIR } from "../../shared/api.js";
 import { account } from "../testing.js";
-import { accountFromDraft, draftFromAccount, emptyDraft, permissionOptions } from "./account.js";
+import { PROVIDER_OPTIONS, accountFromDraft, draftFromAccount, emptyDraft, oneAccountName, oneAccountOnly, permissionOptions } from "./account.js";
 
 test("new account: default config dir ~/.claude, reserve 90", () => {
   const d = emptyDraft();
@@ -98,4 +98,63 @@ test("permissionOptions by provider: agy offers accept-edits (default) and auto 
 
 test("permissionOptions: a Cursor account has no mode to choose", () => {
   expect(permissionOptions("", "cursor")).toEqual([]);
+});
+
+// ---- API gateway
+
+test("a gateway draft starts with an empty base URL and an empty key; a stored account without an address gives an empty one", () => {
+  expect(emptyDraft()).toMatchObject({ baseUrl: "", apiKey: "" });
+  expect(draftFromAccount(account({ id: "g1", name: "API", provider: "gateway", model: "m" })).baseUrl).toBe("");
+});
+
+test("accountFromDraft: a new gateway account sends base URL, model, the key and an auto profile; no reserve or config field is checked", () => {
+  const d = { ...emptyDraft(), name: "API", provider: "gateway" as const, baseUrl: " https://llm.example.com ", model: " deepseek-flash ", apiKey: "sk-test-123", reservePct: "x", configChoice: "path" as const, configPath: "" };
+  const r = accountFromDraft(d, undefined);
+  expect(r.errors).toEqual({});
+  expect(r.account).toEqual({ name: "API", provider: "gateway", baseUrl: "https://llm.example.com", model: "deepseek-flash", apiKey: "sk-test-123", configDir: AUTO_CONFIG_DIR, accepting: false, allowedDirs: [], reservePct: 90 });
+});
+
+test("accountFromDraft: a gateway account needs a http(s) base URL, a model and, when new, a key", () => {
+  const base = { ...emptyDraft(), name: "API", provider: "gateway" as const, model: "m", apiKey: "k" };
+  expect(accountFromDraft({ ...base, baseUrl: "llm.example.com" }, undefined).errors.baseUrl).toBe("The address must start with http:// or https://");
+  expect(accountFromDraft({ ...base, baseUrl: "" }, undefined).errors.baseUrl).toBeDefined();
+  expect(accountFromDraft({ ...base, model: " " }, undefined).errors.model).toBe("Choose or enter the model");
+  expect(accountFromDraft({ ...base, apiKey: "  " }, undefined).errors.apiKey).toBe("Enter the API key");
+  expect(accountFromDraft({ ...base, apiKey: "sk-tést" }, undefined).errors.apiKey).toBe("The API key can only contain printable ASCII characters");
+});
+
+test("accountFromDraft: editing a gateway account keeps its config dir, and an empty key sends no key at all", () => {
+  const stored = account({ id: "g1", name: "API", provider: "gateway", baseUrl: "https://llm.example.com", model: "m", configDir: "/u/profiles/g1", accepting: true });
+  const d = draftFromAccount(stored);
+  expect(d).toMatchObject({ baseUrl: "https://llm.example.com", apiKey: "" });
+  const r = accountFromDraft(d, stored);
+  expect(r.errors).toEqual({});
+  expect(r.account).toEqual({ id: "g1", name: "API", provider: "gateway", baseUrl: "https://llm.example.com", model: "m", configDir: "/u/profiles/g1", accepting: true, allowedDirs: [], reservePct: 90 });
+  expect(r.account).not.toHaveProperty("apiKey");
+  expect(accountFromDraft({ ...d, apiKey: " sk-new " }, stored).account?.apiKey).toBe("sk-new");
+});
+
+test("accountFromDraft: a non-gateway account sends no base URL and no key", () => {
+  const r = accountFromDraft({ ...emptyDraft(), name: "A", baseUrl: "https://x.example.com", apiKey: "sk" }, undefined);
+  expect(r.account).not.toHaveProperty("baseUrl");
+  expect(r.account).not.toHaveProperty("apiKey");
+});
+
+test("the Provider select lists the API gateway; it, Gemini and Cursor allow one account", () => {
+  expect(PROVIDER_OPTIONS).toContainEqual(["gateway", "API gateway"]);
+  expect(["claude", "antigravity", "cursor", "gateway"].map((p) => oneAccountOnly(p as never))).toEqual([false, true, true, true]);
+  expect(oneAccountName("gateway")).toBe("API gateway");
+  expect(oneAccountName("cursor")).toBe("Cursor");
+});
+
+test("permissionOptions: a gateway account offers Claude's modes", () => {
+  expect(permissionOptions("", "gateway")).toEqual(permissionOptions(""));
+});
+
+test("accountFromDraft: changing a gateway account's address needs the key typed again; a trailing slash is not a change", () => {
+  const stored = account({ id: "g1", name: "API", provider: "gateway", baseUrl: "https://llm.example.com", model: "m", configDir: "/u/profiles/g1" });
+  const d = draftFromAccount(stored);
+  expect(accountFromDraft({ ...d, baseUrl: "https://other.example.com" }, stored).errors.apiKey).toBe("Enter the API key again when you change the gateway address");
+  expect(accountFromDraft({ ...d, baseUrl: "https://other.example.com", apiKey: "sk-new" }, stored).errors).toEqual({});
+  expect(accountFromDraft({ ...d, baseUrl: "https://llm.example.com/" }, stored).errors).toEqual({});
 });

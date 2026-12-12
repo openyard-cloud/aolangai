@@ -24,8 +24,14 @@ function callerFinder(env: NodeJS.ProcessEnv, accounts: () => Account[]): () => 
   return () => findCaller({ selfPid: process.pid, env, accounts: accounts() });
 }
 
+/** Things only a test gives (a spawned command always uses the defaults). */
+export interface MainOptions {
+  /** The `security` command that holds API gateway keys; default /usr/bin/security. Never read from the environment, so nothing outside the process can redirect where keys are read. */
+  securityPath?: string;
+}
+
 /** Runs one command line; resolves with the exit code. */
-export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env, io: Io = stdio): Promise<number> {
+export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env, io: Io = stdio, opts: MainOptions = {}): Promise<number> {
   const cmd = parseCli(argv);
   if (cmd.cmd === "help") {
     io.out(USAGE);
@@ -49,7 +55,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
       case "stop":
         return stopCommand(repos, io, cmd.target);
       case "run":
-        return await runCommand(cmd, { repos, io, env, dbFile, findCaller: callerFinder(env, () => repos.accounts.list()), readStdin: readAllStdin });
+        return await runCommand(cmd, { repos, io, env, dbFile, findCaller: callerFinder(env, () => repos.accounts.list()), readStdin: readAllStdin, ...(opts.securityPath ? { securityPath: opts.securityPath } : {}) });
     }
     return 1; // unreachable: every command is handled above
   } catch (e) {

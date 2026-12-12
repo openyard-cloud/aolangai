@@ -38,7 +38,7 @@ function setup(o: { plans?: boolean; refreshQuotaEveryMs?: number; explain?: (te
 const runOf = (s: AppState, id: number) => s.runs.find((r) => r.id === id);
 
 describe("the sample", () => {
-  test("five accounts with the sample names, modes and quota, one Gemini with a weekly window only and one Cursor with monthly rows", () => {
+  test("six accounts with the sample names, modes and quota, one Gemini with a weekly window only, one Cursor with monthly rows and one API gateway with dollar budgets", () => {
     const s = sampleState(NOW);
     expect(s.accounts.map((a) => [a.name, a.accepting])).toEqual([
       ["Personal", false],
@@ -46,6 +46,7 @@ describe("the sample", () => {
       ["Side project", true],
       ["Gemini", true],
       ["Cursor", true],
+      ["Gateway", true],
     ]);
     const status = (name: string) => s.statuses.find((x) => x.accountId === s.accounts.find((a) => a.name === name)!.id)!;
     expect(status("Personal").sevenDay?.usedPct).toBe(91);
@@ -59,13 +60,16 @@ describe("the sample", () => {
     expect(s.accounts.find((a) => a.name === "Cursor")!.configDir).toBeUndefined();
     expect(status("Cursor").models?.map((m) => [m.name, m.usedPct])).toEqual([["Included", 1], ["Auto", 1], ["API", 0]]);
     expect([status("Cursor").fiveHour, status("Cursor").sevenDay, status("Cursor").onDemand]).toEqual([undefined, undefined, false]);
+    expect(s.accounts.find((a) => a.name === "Gateway")).toMatchObject({ provider: "gateway", baseUrl: "https://llm.example.com", model: "deepseek-flash" });
+    expect([status("Gateway").fiveHour, status("Gateway").sevenDay]).toEqual([undefined, { usedPct: 20, resetsAt: expect.any(Number), spentUsd: 0.8, budgetUsd: 4 }]);
+    expect(status("Gateway").models).toEqual([{ name: "Month", usedPct: 21, resetsAt: expect.any(Number), spentUsd: 2.1, budgetUsd: 10 }]);
     expect(s.app).toEqual({ packaged: true, openAtLogin: false, claudeFound: true, agyFound: true });
   });
 
-  test("one running run, four done (one on Gemini, one on Cursor), one failed, one denied; Needs you shows the failed, the denied and the reserve", () => {
+  test("one running run, five done (one on Gemini, one on Cursor, one on the API gateway), one failed, one denied; Needs you shows the failed, the denied and the reserve", () => {
     const s = sampleState(NOW);
     const kinds = s.runs.map((r) => (r.status === "done" && r.denials?.length ? "denied" : r.status)).sort();
-    expect(kinds).toEqual(["denied", "done", "done", "done", "done", "failed", "running"]);
+    expect(kinds).toEqual(["denied", "done", "done", "done", "done", "done", "failed", "running"]);
     expect(needsYou(s, NOW).map((a) => a.kind).sort()).toEqual(["denied", "failed", "reserve"]);
     // newest first, as the real state
     expect(s.runs.map((r) => r.id)).toEqual([...s.runs.map((r) => r.id)].sort((a, b) => b - a));
@@ -118,7 +122,7 @@ describe("createDemoBridge", () => {
     const got = await bridge.invoke("getState");
     expect(got).toEqual(sample);
     got.accounts.length = 0;
-    expect((await bridge.invoke("getState")).accounts).toHaveLength(5);
+    expect((await bridge.invoke("getState")).accounts).toHaveLength(6);
   });
 
   test("toggling accepting pushes a state with the change", async () => {
@@ -143,7 +147,7 @@ describe("createDemoBridge", () => {
     const id = (name: string) => s.accounts.find((a) => a.name === name)!.id;
     await expect(bridge.invoke("deleteAccount", id("Work"))).rejects.toThrow("runs in progress");
     await bridge.invoke("deleteAccount", id("Personal"));
-    expect(last().accounts.map((a) => a.name)).toEqual(["Work", "Side project", "Gemini", "Cursor"]);
+    expect(last().accounts.map((a) => a.name)).toEqual(["Work", "Side project", "Gemini", "Cursor", "Gateway"]);
     expect(last().desktopAccountId).toBeUndefined();
   });
 
@@ -335,12 +339,21 @@ describe("createDemoBridge", () => {
     expect(await bridge.invoke("checkAccount", "work")).toMatchObject({ state: "connected" });
   });
 
+  test("gatewayModels lists nothing (the form shows its text field); saveAccount keeps a gateway address and no key", async () => {
+    const { bridge, last } = setup();
+    expect(await bridge.invoke("gatewayModels", "work")).toEqual([]);
+    const saved = await bridge.invoke("saveAccount", { name: "API", provider: "gateway", baseUrl: " https://llm.example.com ", model: "m", apiKey: "sk-test-123", configDir: "auto", accepting: false, allowedDirs: [], reservePct: 90 });
+    expect(saved).toMatchObject({ provider: "gateway", baseUrl: "https://llm.example.com", model: "m" });
+    expect(JSON.stringify([saved, last()])).not.toContain("sk-test-123");
+  });
+
   test("every name in API_METHODS is implemented", async () => {
     const args = {
       getState: [],
       saveAccount: [{ name: "Team", accepting: false, allowedDirs: [], reservePct: 90 }],
       deleteAccount: ["personal"],
       checkAccount: ["work"],
+      gatewayModels: ["work"],
       loginAccount: ["work"],
       openAccountTerminal: ["work"],
       openAccountSettings: ["work"],

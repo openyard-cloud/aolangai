@@ -2,6 +2,11 @@ import type { Account, Provider } from "@aolangai/core";
 import { PROVIDERS, providerInfo, providerOf } from "../view/provider.js";
 import { AUTO_CONFIG_DIR } from "../../shared/api.js";
 
+/** What the main process refuses a save with when the address changes and no key is typed (copied; ipc.test.ts keeps it in step). */
+export const GATEWAY_KEY_AGAIN = "Enter the API key again when you change the gateway address";
+/** Core's KEY_ASCII_ONLY, copied because the renderer must not import values from core. */
+export const KEY_ASCII_ONLY = "The API key can only contain printable ASCII characters";
+
 export type ConfigChoice = "default" | "auto" | "path";
 export interface AccountDraft {
   name: string;
@@ -9,6 +14,10 @@ export interface AccountDraft {
   configChoice: ConfigChoice;
   configPath: string;
   model: string;
+  /** API gateway only: the gateway's root address. */
+  baseUrl: string;
+  /** API gateway only: the key typed now; empty means none typed (an existing account keeps its saved key). Never filled from an account. */
+  apiKey: string;
   /** One folder per line. */
   allowedDirs: string;
   reservePct: string;
@@ -17,9 +26,9 @@ export interface AccountDraft {
   accepting: boolean;
 }
 export type DraftKey = keyof AccountDraft;
-export type AccountInput = Omit<Account, "id"> & { id?: string };
+export type AccountInput = Omit<Account, "id"> & { id?: string; apiKey?: string };
 
-export const emptyDraft = (): AccountDraft => ({ name: "", provider: "claude", configChoice: "default", configPath: "", model: "", allowedDirs: "", reservePct: "90", permissionMode: "", accepting: false });
+export const emptyDraft = (): AccountDraft => ({ name: "", provider: "claude", configChoice: "default", configPath: "", model: "", baseUrl: "", apiKey: "", allowedDirs: "", reservePct: "90", permissionMode: "", accepting: false });
 
 export function draftFromAccount(a: Account): AccountDraft {
   return {
@@ -28,6 +37,8 @@ export function draftFromAccount(a: Account): AccountDraft {
     configChoice: a.configDir ? "path" : "default",
     configPath: a.configDir ?? "",
     model: a.model ?? "",
+    baseUrl: a.baseUrl ?? "",
+    apiKey: "",
     allowedDirs: a.allowedDirs.join("\n"),
     reservePct: String(a.reservePct),
     permissionMode: a.permissionMode ?? "",
@@ -52,12 +63,25 @@ export function accountFromDraft(d: AccountDraft, existing: Account | undefined)
   // Such an account has no config dir: its CLI keeps its own login, so what the Claude fields hold is ignored.
   if (!info.claudeConfigDir) {
     configDir = undefined;
+  } else if (d.provider === "gateway") {
+    // Not a field of the form: a new account gets its own profile folder, an existing one keeps its own.
+    configDir = existing ? existing.configDir : AUTO_CONFIG_DIR;
   } else if (d.configChoice === "auto") {
     if (existing) errors.configChoice = '"auto" can only be used when creating a new account';
     else configDir = AUTO_CONFIG_DIR;
   } else if (d.configChoice === "path") {
     configDir = d.configPath.trim();
     if (configDir === "") errors.configPath = "Enter the path of the config dir, or choose the default";
+  }
+  const gateway = d.provider === "gateway";
+  const baseUrl = d.baseUrl.trim();
+  const apiKey = d.apiKey.trim();
+  if (gateway) {
+    if (!isHttpUrl(baseUrl)) errors.baseUrl = "The address must start with http:// or https://";
+    if (d.model.trim() === "") errors.model = "Choose or enter the model";
+    if (apiKey === "" && !existing) errors.apiKey = "Enter the API key";
+    else if (apiKey === "" && existing && baseUrl.replace(/\/+$/, "") !== (existing.baseUrl ?? "").replace(/\/+$/, "")) errors.apiKey = GATEWAY_KEY_AGAIN;
+    else if (!/^[\x20-\x7E]*$/.test(apiKey)) errors.apiKey = KEY_ASCII_ONLY;
   }
   if (Object.keys(errors).length > 0) return { errors };
   const model = d.model.trim();
@@ -70,6 +94,8 @@ export function accountFromDraft(d: AccountDraft, existing: Account | undefined)
       provider: d.provider,
       ...(configDir !== undefined ? { configDir } : {}),
       ...(model !== "" ? { model } : {}),
+      ...(gateway ? { baseUrl } : {}),
+      ...(gateway && apiKey !== "" ? { apiKey } : {}),
       accepting: existing ? d.accepting : false,
       allowedDirs: d.allowedDirs.split("\n").map((x) => x.trim()).filter(Boolean),
       reservePct: reserve,
@@ -79,7 +105,7 @@ export function accountFromDraft(d: AccountDraft, existing: Account | undefined)
 }
 
 /** The Provider select: the value stored on the account and the name the owner sees. */
-export const PROVIDER_OPTIONS: [Provider, string][] = (["claude", "antigravity", "cursor"] as const).map((p) => [p, PROVIDERS[p].label]);
+export const PROVIDER_OPTIONS: [Provider, string][] = (["claude", "antigravity", "cursor", "gateway"] as const).map((p) => [p, PROVIDERS[p].label]);
 
 const PERMISSION_MODES: [string, string][] = [
   ["", "app default (acceptEdits)"],
@@ -98,4 +124,18 @@ export function permissionOptions(current: string, provider: Provider = "claude"
   const fixed = provider === "antigravity" ? AGY_MODES : PERMISSION_MODES;
   const stored = current.trim();
   return stored === "" || fixed.some(([v]) => v === stored) ? fixed : [...fixed, [stored, `${stored} (stored value)`]];
+}
+
+/** A provider that has room for one account only: Gemini and Cursor (one login of their own CLI), the API gateway (one key). */
+export const oneAccountOnly = (p: Provider): boolean => !PROVIDERS[p].claudeConfigDir || p === "gateway";
+/** How the "Only one … account is supported" text calls the provider. */
+export const oneAccountName = (p: Provider): string => (p === "gateway" ? PROVIDERS[p].label : (PROVIDERS[p].short ?? PROVIDERS[p].label));
+
+function isHttpUrl(s: string): boolean {
+  try {
+    const { protocol } = new URL(s);
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
 }

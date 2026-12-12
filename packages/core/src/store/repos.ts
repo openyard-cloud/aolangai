@@ -94,7 +94,7 @@ function mapper<T extends object>(cols: Columns<T>) {
 /** How many recent Terminal folders are kept per account. */
 const RECENT_DIRS_MAX = 5;
 const ACCOUNT_COLS: Columns<Account> = {
-  id: "text", name: "text", configDir: "text", model: "text", accepting: "bool", allowedDirs: "json", reservePct: "int", permissionMode: "text", provider: "text",
+  id: "text", name: "text", configDir: "text", model: "text", accepting: "bool", allowedDirs: "json", reservePct: "int", permissionMode: "text", provider: "text", baseUrl: "text",
 };
 const RUN_COLS: Columns<Run> = {
   id: "int", prompt: "text", label: "text", cwd: "text", accountId: "text", sessionId: "text", primaryWorker: "bool", readOnly: "bool",

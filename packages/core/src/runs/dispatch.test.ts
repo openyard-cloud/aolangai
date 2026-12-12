@@ -9,6 +9,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { openDb } from "../store/db.js";
 import { createRepos, type Repos } from "../store/repos.js";
 import { installFakeClaude, type FakeClaude } from "../testing/fake-claude.js";
+import { installFakeSecurity, type FakeSecurity } from "../testing/fake-security.js";
 import type { Account, AccountStatus, Run } from "../types.js";
 import type { UsageFetch } from "../status/quota-poller.js";
 import { createProviderFetch } from "../status/agy-usage.js";
@@ -241,6 +242,238 @@ describe("dispatch: Gemini accounts", () => {
     const run = await dispatch(deps(), req({ account: "Gemini" }));
     expect(run.status).toBe("failed");
     expect(repos.status.get("g")?.connection).toBeUndefined();
+  });
+});
+
+describe("dispatch: API gateway accounts", () => {
+  const KEY = "sk-test-123";
+  const BASE = "https://gw.example.com";
+  let sec: FakeSecurity;
+  beforeAll(() => {
+    sec = installFakeSecurity();
+  });
+  afterAll(() => sec.cleanup());
+  beforeEach(() => {
+    fs.writeFileSync(sec.store, "{}");
+    fs.writeFileSync(sec.log, "");
+    Object.assign(process.env, sec.env);
+    process.env.ANTHROPIC_API_KEY = "sk-ambient-not-ours"; // a worker never inherits the caller's own key or gateway
+    process.env.ANTHROPIC_BASE_URL = "https://ambient.example.com";
+  });
+  const gateway = (over: Partial<Account> = {}) =>
+    addAccount("g", { name: "API", provider: "gateway", baseUrl: BASE, model: "deepseek-flash", configDir: path.join(work, "profile-g"), ...over });
+  const gdeps = (over: Partial<DispatchDeps> = {}) => deps({ securityPath: sec.securityPath, fetch: undefined, ...over });
+  const saveFakeKey = (id = "g") => fs.writeFileSync(sec.store, JSON.stringify({ [`aolangai.key.${id}`]: KEY }));
+  const everywhere = () => [
+    fs.existsSync(logFile) ? JSON.stringify(fakeLog().argv) : "",
+    JSON.stringify(sec.calls().map((c) => c.argv)),
+    JSON.stringify(repos.runs.recent(100)),
+    JSON.stringify(repos.accounts.list()),
+    JSON.stringify(repos.status.list()),
+    JSON.stringify(repos.runEvents.list(1)),
+  ].join("\n");
+
+  it("runs claude with the gateway env, the model, and no key in argv", async () => {
+    gateway();
+    saveFakeKey();
+    const run = await dispatch(gdeps(), req({ account: "API" }));
+    expect(run).toMatchObject({ accountId: "g", status: "done", result: "result s1" });
+    const log = fakeLog() as unknown as { argv: string[]; env: Record<string, string> };
+    expect(log.argv).toEqual(["-p", "--output-format", "stream-json", "--verbose", "--model", "deepseek-flash", "--permission-mode", "acceptEdits"]);
+    expect(JSON.stringify(log.argv)).not.toContain(KEY);
+    expect(log.env).toMatchObject({
+      ANTHROPIC_BASE_URL: BASE,
+      ANTHROPIC_AUTH_TOKEN: KEY,
+      ANTHROPIC_MODEL: "deepseek-flash",
+      ANTHROPIC_SMALL_FAST_MODEL: "deepseek-flash",
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: "deepseek-flash",
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+      CLAUDE_CONFIG_DIR: path.join(work, "profile-g"),
+    });
+    expect(log.env.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(Object.keys(log.env).filter((k) => k.startsWith("ANTHROPIC_")).sort()).toEqual([
+      "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_MODEL", "ANTHROPIC_SMALL_FAST_MODEL",
+    ]);
+    // the key was read once, from the account's own Keychain item, and is nowhere in what aolangai stores or runs `security` with
+    expect(sec.calls().map((c) => c.argv)).toEqual([["find-generic-password", "-s", "aolangai.key.g", "-a", "aolangai", "-w"]]);
+    expect(everywhere()).not.toContain(KEY);
+    expect(everywhere()).not.toContain("sk-ambient-not-ours");
+  });
+
+  it("a Claude account run never gets the gateway variables, and the Keychain is not touched", async () => {
+    addAccount("a");
+    await dispatch(gdeps(), req({ account: "Claude A" }));
+    const env = (fakeLog() as unknown as { env: Record<string, string> }).env;
+    expect(Object.keys(env).filter((k) => k.startsWith("ANTHROPIC_") || k === "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")).toEqual([]);
+    expect(sec.calls()).toEqual([]);
+  });
+
+  it("no key saved: refused with the exact text and code no-key, before a run row exists or claude starts", async () => {
+    gateway();
+    const e = await refusedWith(dispatch(gdeps(), req({ account: "API" })), "no-key");
+    expect(e.message).toBe("No API key saved for this account");
+    expect(runCount()).toBe(0);
+    expect(fs.existsSync(logFile)).toBe(false);
+  });
+
+  it("a Keychain that fails is the same refusal, and a limit or guard still comes first", async () => {
+    gateway();
+    saveFakeKey();
+    process.env.FAKE_SECURITY_FAIL = "1";
+    await refusedWith(dispatch(gdeps(), req({ account: "API" })), "no-key");
+    delete process.env.FAKE_SECURITY_FAIL;
+    // another refusal (an unknown folder) is reported as itself
+    await refusedWith(dispatch(gdeps(), req({ account: "API", cwd: path.join(work, "nope") })), "bad-cwd");
+    expect(fs.existsSync(logFile)).toBe(false);
+  });
+
+  it("an unnamed run never reads the Keychain: the gateway account is named only", async () => {
+    gateway();
+    saveFakeKey();
+    const e = await refusedWith(dispatch(gdeps(), req()), "no-account");
+    expect(e.exclusions).toEqual([expect.objectContaining({ accountId: "g", reason: "named-only" })]);
+    expect(sec.calls()).toEqual([]);
+    expect(fs.existsSync(logFile)).toBe(false);
+  });
+
+  it("an account without a base URL or a model fails the run with a plain sentence, claude not started and no key used", async () => {
+    gateway({ baseUrl: undefined });
+    saveFakeKey();
+    const run = await dispatch(gdeps(), req({ account: "API" }));
+    expect(run.status).toBe("failed");
+    expect(run.error).toBe("Error while delegating: This API gateway account needs a base URL and a model");
+    expect(fs.existsSync(logFile)).toBe(false);
+    expect(everywhere()).not.toContain(KEY);
+  });
+
+  it("a result that says the budget is used up is limited, not failed, and the account is blocked", async () => {
+    gateway();
+    saveFakeKey();
+    script({ lines: [init("s1"), { type: "result", subtype: "success", is_error: true, result: "API Error: 400 {\"error\":{\"message\":\"Budget has been exceeded! Current cost: 4.2, Max budget: 4.0\"}}", session_id: "s1" }] });
+    const run = await dispatch(gdeps(), req({ account: "API" }));
+    expect(run.status).toBe("limited");
+    expect(run.error).toContain("Budget has been exceeded");
+    expect(repos.status.get("g")?.limit).toMatchObject({ message: expect.stringContaining("Budget has been exceeded") });
+  });
+
+  it("the budget limit ends when the LATEST full budget window resets: every used-up budget must reset first", async () => {
+    gateway();
+    saveFakeKey();
+    const reset = Date.now() + 3 * 60 * MIN;
+    repos.status.set({ accountId: "g", sevenDay: { usedPct: 100, resetsAt: reset }, models: [{ name: "Month", usedPct: 40, resetsAt: reset + 99 * MIN }], quotaAt: Date.now() });
+    script({ lines: [init("s1"), { type: "result", subtype: "error_during_execution", is_error: true, result: "ExceededBudget: budget_exceeded", session_id: "s1" }] });
+    const run = await dispatch(gdeps(), req({ account: "API" }));
+    expect(run.status).toBe("limited");
+    expect(repos.status.get("g")?.limit?.until).toBe(reset); // only the full window counts
+  });
+
+  it("two full budget windows: the limit ends at the later reset", async () => {
+    gateway();
+    saveFakeKey();
+    const week = Date.now() + 3 * 60 * MIN;
+    const month = week + 99 * MIN;
+    repos.status.set({ accountId: "g", sevenDay: { usedPct: 100, resetsAt: week }, models: [{ name: "Month", usedPct: 100, resetsAt: month }], quotaAt: Date.now() });
+    script({ lines: [init("s1"), { type: "result", subtype: "error_during_execution", is_error: true, result: "Budget has been exceeded!", session_id: "s1" }] });
+    const run = await dispatch(gdeps(), req({ account: "API" }));
+    expect(run.status).toBe("limited");
+    expect(repos.status.get("g")?.limit?.until).toBe(month);
+  });
+
+  it("a failed gateway run whose stderr says the budget is exceeded is limited too; other failures stay failed", async () => {
+    gateway();
+    saveFakeKey();
+    script({ stderr: "litellm.BudgetExceededError: Budget has been exceeded for this key\n", lines: [], exitCode: 1 });
+    expect((await dispatch(gdeps(), req({ account: "API" }))).status).toBe("limited");
+    repos.status.set({ accountId: "g", quotaAt: Date.now() }); // clears the limit for the next run
+    script({ lines: [init("s2"), { type: "result", subtype: "success", is_error: true, result: "API Error: 500 upstream failed", session_id: "s2" }] });
+    expect((await dispatch(gdeps(), req({ account: "API" })))).toMatchObject({ status: "failed", error: expect.stringContaining("upstream failed") });
+  });
+
+  it("a key a worker or the gateway echoes back is taken out of the stored result, error and progress", async () => {
+    gateway();
+    saveFakeKey();
+    script({ lines: [init("s1"), text(`using ${KEY} now`), result("s1", { result: `done with ${KEY}` })] });
+    const ok = await dispatch(gdeps(), req({ account: "API" }));
+    expect(ok.result).toBe("done with ***");
+    expect(repos.runEvents.list(ok.id).map((e) => e.text)).toEqual(["using *** now"]);
+    script({ lines: [init("s2"), { type: "result", subtype: "success", is_error: true, result: `Authentication Error, Invalid proxy server token passed. Received API Key = ${KEY}`, session_id: "s2" }] });
+    const bad = await dispatch(gdeps(), req({ account: "API" }));
+    expect(bad).toMatchObject({ status: "failed", error: "Authentication Error, Invalid proxy server token passed. Received API Key = ***" });
+    expect(everywhere()).not.toContain(KEY);
+  });
+
+  it.each([
+    "API Error: 401 {\"error\":{\"message\":\"Authentication Error, Invalid proxy server token passed\"}}",
+    "API Error: 403 Forbidden",
+    "Authentication Error",
+    "invalid api key",
+    "Request failed with status code 401",
+  ])("a gateway run that fails with an auth error (%s) puts the connection in error: the gateway refused the key", async (text) => {
+    gateway();
+    saveFakeKey();
+    script({ lines: [init("s1"), { type: "result", subtype: "success", is_error: true, result: text, session_id: "s1" }] });
+    expect((await dispatch(gdeps(), req({ account: "API" }))).status).toBe("failed");
+    expect(repos.status.get("g")?.connection).toMatchObject({ state: "error", detail: "The gateway refused the key" });
+  });
+
+  it("a gateway run whose init says apiKeySource ANTHROPIC_AUTH_TOKEN is the account's own key (expected); another source is still a foreign login", async () => {
+    gateway();
+    saveFakeKey();
+    script({ lines: [{ ...init("s1"), apiKeySource: "ANTHROPIC_AUTH_TOKEN" }, result("s1")] });
+    expect(await dispatch(gdeps(), req({ account: "API" }))).toMatchObject({ status: "done", result: "result s1" });
+    script({ lines: [{ ...init("s2"), apiKeySource: "ANTHROPIC_API_KEY" }, result("s2")] });
+    const bad = await dispatch(gdeps(), req({ account: "API" }));
+    expect(bad.status).toBe("failed");
+    expect(bad.error).toMatch(/^The worker is not running with this account's login \(apiKeySource: ANTHROPIC_API_KEY\)/);
+  });
+
+  it("a Claude account that says apiKeySource ANTHROPIC_AUTH_TOKEN is still a foreign login", async () => {
+    addAccount("a");
+    script({ lines: [{ ...init("s1"), apiKeySource: "ANTHROPIC_AUTH_TOKEN" }, result("s1")] });
+    const run = await dispatch(deps(), req({ account: "Claude A" }));
+    expect(run.status).toBe("failed");
+    expect(run.error).toMatch(/apiKeySource: ANTHROPIC_AUTH_TOKEN/);
+  });
+
+  it("ANTHROPIC_BASE_URL comes through the one gatewayUrl rule: trimmed, no trailing slash; a non-http address fails the run without claude starting", async () => {
+    gateway({ baseUrl: `  ${BASE}//  ` });
+    saveFakeKey();
+    expect((await dispatch(gdeps(), req({ account: "API" }))).status).toBe("done");
+    expect((fakeLog() as unknown as { env: Record<string, string> }).env.ANTHROPIC_BASE_URL).toBe(BASE);
+    fs.rmSync(logFile);
+    repos.accounts.update({ ...repos.accounts.get("g")!, baseUrl: "ftp://gw.example.com" });
+    const run = await dispatch(gdeps(), req({ account: "API" }));
+    expect(run.status).toBe("failed");
+    expect(run.error).toContain("http");
+    expect(fs.existsSync(logFile)).toBe(false);
+  });
+
+  it("a gateway account marked not logged in is still asked when named, so a key saved since clears the mark and the run goes", async () => {
+    gateway();
+    saveFakeKey();
+    repos.status.set({ accountId: "g", connection: { state: "not-logged-in", detail: "No API key saved for this account", checkedAt: 1 } });
+    const asked: string[] = [];
+    const fetch = createProviderFetch({ gateway: async (a) => (asked.push(a.id), { info: { budget_limits_usage: { "7d": { current_spend: 1 } }, budget_limits: [{ budget_duration: "7d", max_budget: 4, reset_at: "2099-01-01T00:00:00Z" }] } }) });
+    const run = await dispatch(gdeps({ fetch }), req({ account: "API" }));
+    expect(asked).toEqual(["g"]);
+    expect(run.status).toBe("done");
+    expect(repos.status.get("g")?.connection?.state).toBe("connected");
+  });
+
+  it("other gateway failures leave the connection alone, and never become Claude's not-logged-in or no-plan", async () => {
+    gateway();
+    saveFakeKey();
+    for (const text of ["API Error: 500 upstream failed", "Not logged in · Please run /login", "Your organization can't use your Claude subscription", "took 4013 ms"]) {
+      script({ lines: [init("s1"), { type: "result", subtype: "success", is_error: true, result: text, session_id: "s1" }] });
+      expect((await dispatch(gdeps(), req({ account: "API" }))).status).toBe("failed");
+      expect(repos.status.get("g")?.connection).toBeUndefined();
+    }
+  });
+
+  it("the same words on a Claude account change nothing: it stays failed", async () => {
+    addAccount("a");
+    script({ lines: [init("s1"), { type: "result", subtype: "success", is_error: true, result: "Budget has been exceeded", session_id: "s1" }] });
+    expect((await dispatch(gdeps(), req({ account: "Claude A" }))).status).toBe("failed");
   });
 });
 

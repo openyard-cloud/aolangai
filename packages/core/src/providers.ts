@@ -18,12 +18,17 @@ export interface ProviderInfo {
   modes: readonly string[] | null;
   /** The model field's example. */
   modelPlaceholder: string;
+  /** The account gets its own copy of the aolangai skill (the Claude Code skill that delegates work); the others never read it. */
+  skill: boolean;
   /** The least time between two reads of the account's quota (undefined: it is read every poll); its numbers are not old before this plus 5 minutes. */
   askEveryMs?: number;
 }
 
 /** A Cursor ask starts agent's screen (some seconds): the poller and a run ask at most this often, a failed ask included. */
 export const CURSOR_ASK_EVERY_MS = 15 * 60_000;
+
+/** An API gateway's budgets are read at most this often (the numbers move slowly). */
+export const GATEWAY_ASK_EVERY_MS = 5 * 60_000;
 
 export const PROVIDERS: Record<Provider, ProviderInfo> = {
   claude: {
@@ -34,6 +39,7 @@ export const PROVIDERS: Record<Provider, ProviderInfo> = {
     reserve: true,
     modes: ["acceptEdits", "auto", "default", "plan", "bypassPermissions", "dontAsk"],
     modelPlaceholder: "",
+    skill: true,
   },
   antigravity: {
     label: "Gemini (Antigravity)",
@@ -44,6 +50,7 @@ export const PROVIDERS: Record<Provider, ProviderInfo> = {
     reserve: false,
     modes: ["", "accept-edits", "auto"],
     modelPlaceholder: "gemini-4-hydrogen-high",
+    skill: false,
   },
   cursor: {
     label: "Cursor",
@@ -55,6 +62,19 @@ export const PROVIDERS: Record<Provider, ProviderInfo> = {
     modes: null,
     modelPlaceholder: "auto",
     askEveryMs: CURSOR_ASK_EVERY_MS,
+    skill: false,
+  },
+  gateway: {
+    label: "API gateway",
+    short: "API",
+    cli: "claude",
+    namedOnly: true,
+    claudeConfigDir: true, // an app profile dir (automatic), so the account never reads ~/.claude's settings or login
+    reserve: false,
+    modes: ["acceptEdits", "auto", "default", "plan", "bypassPermissions", "dontAsk"],
+    modelPlaceholder: "deepseek-flash",
+    askEveryMs: GATEWAY_ASK_EVERY_MS,
+    skill: false,
   },
 };
 
@@ -65,7 +85,7 @@ export const PROVIDERS: Record<Provider, ProviderInfo> = {
 export const providerInfoOf = (provider: string): ProviderInfo =>
   Object.prototype.hasOwnProperty.call(PROVIDERS, provider)
     ? PROVIDERS[provider as Provider]
-    : { label: provider, cli: "none", namedOnly: true, claudeConfigDir: false, reserve: false, modes: null, modelPlaceholder: "" };
+    : { label: provider, cli: "none", namedOnly: true, claudeConfigDir: false, reserve: false, modes: null, modelPlaceholder: "", skill: false };
 
 /** The table row of an account's provider (an account saved before providers existed is Claude). */
 export const providerInfo = (a: Pick<Account, "provider">): ProviderInfo => providerInfoOf(providerOf(a));

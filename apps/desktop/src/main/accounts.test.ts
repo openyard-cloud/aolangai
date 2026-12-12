@@ -79,3 +79,33 @@ test("cleanAccount: a stored account of an unknown provider does not break the c
   const odd: Account = { ...claude({ id: "o1", name: "Odd" }), provider: "mystery" as never };
   expect(() => cleanAccount({ ...claude(), name: "Other", provider: "claude" }, [odd])).not.toThrow();
 });
+
+// ---- API gateway
+const gateway = (o: Partial<AccountInput> = {}): AccountInput => ({ name: "Gateway", provider: "gateway", baseUrl: "https://llm.example.com", model: "deepseek-flash", accepting: false, allowedDirs: [], reservePct: 90, ...o });
+
+test("cleanAccount: a gateway account keeps its base URL (no trailing slash) and model and has a config dir like Claude", () => {
+  expect(cleanAccount(gateway({ baseUrl: "  https://llm.example.com/// ", configDir: "/tmp/gw" }), [])).toMatchObject({ provider: "gateway", baseUrl: "https://llm.example.com", model: "deepseek-flash", configDir: "/tmp/gw" });
+});
+
+test("cleanAccount: a gateway base URL must be http or https", () => {
+  for (const bad of [undefined, "", "   ", "llm.example.com", "ftp://llm.example.com", "file:///etc/passwd", "javascript:alert(1)", "https://"]) {
+    expect(() => cleanAccount(gateway({ baseUrl: bad }), []), String(bad)).toThrow("The gateway address must start with http:// or https://");
+  }
+  expect(cleanAccount(gateway({ baseUrl: "http://localhost:4000" }), [])).toMatchObject({ baseUrl: "http://localhost:4000" });
+});
+
+test("cleanAccount: a gateway account needs a model", () => {
+  expect(() => cleanAccount(gateway({ model: undefined }), [])).toThrow("The API gateway account needs a model");
+  expect(() => cleanAccount(gateway({ model: "  " }), [])).toThrow("The API gateway account needs a model");
+});
+
+test("cleanAccount refuses a second gateway account, even with another config dir", () => {
+  const first: Account = { ...claude({ id: "g1", name: "Gateway", configDir: "/tmp/g1" }), provider: "gateway", baseUrl: "https://x.example.com", model: "m" };
+  expect(() => cleanAccount(gateway({ name: "Gateway 2", configDir: "/tmp/g2" }), [first])).toThrow("Only one API gateway account is supported");
+  expect(() => cleanAccount(gateway({ name: "Gateway 2", configDir: "/tmp/gw" }), [claude()])).not.toThrow();
+});
+
+test("cleanAccount: a base URL on a Claude, Gemini or Cursor account is dropped", () => {
+  expect(cleanAccount({ ...claude(), baseUrl: "https://x.example.com" }, [])).not.toHaveProperty("baseUrl");
+  expect(cleanAccount(gemini({ baseUrl: "https://x.example.com" }), [])).not.toHaveProperty("baseUrl");
+});

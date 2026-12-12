@@ -17,6 +17,7 @@ export const PROVIDERS: Record<Provider, ProviderInfo> = {
     reserve: true,
     modes: ["acceptEdits", "auto", "default", "plan", "bypassPermissions", "dontAsk"],
     modelPlaceholder: "",
+    skill: true,
   },
   antigravity: {
     label: "Gemini (Antigravity)",
@@ -27,6 +28,7 @@ export const PROVIDERS: Record<Provider, ProviderInfo> = {
     reserve: false,
     modes: ["", "accept-edits", "auto"],
     modelPlaceholder: "gemini-4-hydrogen-high",
+    skill: false,
   },
   cursor: {
     label: "Cursor",
@@ -38,6 +40,19 @@ export const PROVIDERS: Record<Provider, ProviderInfo> = {
     modes: null,
     modelPlaceholder: "auto",
     askEveryMs: 15 * 60_000,
+    skill: false,
+  },
+  gateway: {
+    label: "API gateway",
+    short: "API",
+    cli: "claude",
+    namedOnly: true,
+    claudeConfigDir: true,
+    reserve: false,
+    modes: ["acceptEdits", "auto", "default", "plan", "bypassPermissions", "dontAsk"],
+    modelPlaceholder: "deepseek-flash",
+    askEveryMs: 5 * 60_000,
+    skill: false,
   },
 };
 
@@ -45,7 +60,7 @@ export const PROVIDERS: Record<Provider, ProviderInfo> = {
 export const providerInfoOf = (provider: string): ProviderInfo =>
   Object.prototype.hasOwnProperty.call(PROVIDERS, provider)
     ? PROVIDERS[provider as Provider]
-    : { label: provider, cli: "none", namedOnly: true, claudeConfigDir: false, reserve: false, modes: null, modelPlaceholder: "" };
+    : { label: provider, cli: "none", namedOnly: true, claudeConfigDir: false, reserve: false, modes: null, modelPlaceholder: "", skill: false };
 
 export const providerInfo = (a: Pick<Account, "provider">): ProviderInfo => providerInfoOf(providerOf(a));
 

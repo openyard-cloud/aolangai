@@ -1,9 +1,9 @@
-/** Which CLI runs an account: Claude Code, Google's `agy` (shown as "Gemini (Antigravity)"), or Cursor CLI `agent`. What differs lives in providers.ts. */
-export type Provider = "claude" | "antigravity" | "cursor";
+/** Which CLI runs an account: Claude Code, Google's `agy` (shown as "Gemini (Antigravity)"), Cursor CLI `agent`, or Claude Code against an API gateway (`gateway`, key in the Keychain). What differs lives in providers.ts. */
+export type Provider = "claude" | "antigravity" | "cursor" | "gateway";
 /** An account saved before providers existed has none and is a Claude account. */
 export const providerOf = (a: Pick<Account, "provider">): Provider => a.provider ?? "claude";
 
-/** An account (Claude Code, Gemini through agy or Cursor through agent) the dispatcher can run work on. */
+/** An account (Claude Code, Gemini through agy, Cursor through agent or an API gateway) the dispatcher can run work on. */
 export interface Account {
   id: string;
   name: string;
@@ -20,12 +20,17 @@ export interface Account {
   permissionMode?: string;
   /** undefined reads as "claude"; repos always set it on read. */
   provider?: Provider;
+  /** `gateway` only: the gateway's root URL (no /v1). Its key is in the Keychain (see keychainService), never here. */
+  baseUrl?: string;
 }
 
 /** One plan-quota window of an account. Times are ms since epoch. */
 export interface QuotaWindow {
   usedPct: number;
   resetsAt?: number;
+  /** An API gateway budget in dollars: what the key spent in the window and the window's budget (usedPct = spent / budget). */
+  spentUsd?: number;
+  budgetUsd?: number;
 }
 /** The account is blocked (a turn hit a limit, or a window is full) until `until`, if known. */
 export interface AccountLimit {

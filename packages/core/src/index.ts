@@ -1,8 +1,9 @@
 export * from "./types.js";
-export { PROVIDERS, providerInfo, providerInfoOf, type ProviderInfo } from "./providers.js";
+export { GATEWAY_ASK_EVERY_MS, PROVIDERS, providerInfo, providerInfoOf, type ProviderInfo } from "./providers.js";
+export { KEYCHAIN_ACCOUNT, KEYCHAIN_LIMIT_MS, KEY_ASCII_ONLY, SECURITY_PATH, isPrintableAscii, deleteKey, keychainService, readKey, saveKey, type KeychainOptions } from "./accounts/keychain.js";
 export { openDb, type Db } from "./store/db.js";
 export { createRepos, type Repos } from "./store/repos.js";
-export { AGENT_NOT_FOUND, AGENT_NOT_LOGGED_IN, AGY_NOT_FOUND, AGY_NOT_LOGGED_IN, applyClaudeConfigDir, CLAUDE_NOT_FOUND, childEnv, findExecutable, expandHome } from "./accounts/env.js";
+export { AGENT_NOT_FOUND, AGENT_NOT_LOGGED_IN, AGY_NOT_FOUND, AGY_NOT_LOGGED_IN, GATEWAY_REFUSED, applyClaudeConfigDir, CLAUDE_NOT_FOUND, childEnv, findExecutable, expandHome } from "./accounts/env.js";
 export {
   selectAccount,
   folderAllowed,
@@ -14,8 +15,9 @@ export {
 } from "./accounts/select.js";
 export * from "./guards/paths.js";
 export { limitedUntil } from "./time.js";
-export { quotaFromAgyUsage, quotaFromCursorUsage, quotaFromUsageResponse, parseLimitMessage, screenText, type QuotaSnapshot } from "./status/quota.js";
+export { quotaFromAgyUsage, quotaFromCursorUsage, quotaFromKeyInfo, quotaFromUsageResponse, parseLimitMessage, screenText, type QuotaSnapshot } from "./status/quota.js";
 export { canAsk, createAgyUsageFetcher, createProviderFetch, type AgyUsageFetcherOptions, type ProviderFetch } from "./status/agy-usage.js";
+export { GATEWAY_LIMIT_MS, GATEWAY_URL_REQUIRED, GATEWAY_USAGE_FAILED, createGatewayUsageFetcher, gatewayUrl, readBodyCapped, type GatewayUsageFetcherOptions } from "./status/gateway-usage.js";
 export { CURSOR_USAGE_LIMIT_MS, createCursorUsageFetcher, type CursorUsageFetcherOptions, type CursorUsageTiming } from "./status/cursor-usage.js";
 export { createUsageFetcher, type QueryFn, type UsageFetch, type UsageFetcherOptions } from "./status/usage-fetcher.js";
 export { checkAccount, mergeChecked, type CheckDeps } from "./status/connection.js";
@@ -33,7 +35,7 @@ export {
 export { DEFAULT_AGY_MODE, READ_ONLY_AGY_MODE, agyArgs, agyEnv, runAgy, type AgyRunRequest } from "./runs/agy-run.js";
 export { cursorArgs, cursorEnv, runCursor, type CursorRunRequest } from "./runs/cursor-run.js";
 export { superviseProcess, type ProcessSpec, type SuperviseOptions, type WorkerLabel, type WorkerOutcome } from "./runs/supervise.js";
-export { DispatchRefused, dispatch, isNoPlanError, type DispatchDeps, type DispatchRequest, type RefuseCode } from "./runs/dispatch.js";
+export { DispatchRefused, NO_KEY, dispatch, isNoPlanError, type DispatchDeps, type DispatchRequest, type RefuseCode } from "./runs/dispatch.js";
 export { LOST_DISPATCHER, processStart, stopAll, stopRun, sweepDeadRuns, type ControlOptions } from "./runs/control.js";
 export { MARKER, defaultInstallPaths, install, installShim, installSkill, installStatus, shimStatus, shimText, skillStatus, type CliRuntime, type FileStatus, type InstallPaths, type InstallStatus } from "./install.js";
 export {

@@ -3,7 +3,7 @@ import { PROVIDERS as corePROVIDERS, providerInfoOf as coreProviderInfoOf, provi
 import { PROVIDERS, cliName, providerInfo, providerInfoOf, providerOf } from "./provider.js";
 
 test("providerOf matches core's rule", () => {
-  for (const a of [{}, { provider: "claude" as const }, { provider: "antigravity" as const }, { provider: "cursor" as const }]) expect(providerOf(a)).toBe(coreProviderOf(a));
+  for (const a of [{}, { provider: "claude" as const }, { provider: "antigravity" as const }, { provider: "cursor" as const }, { provider: "gateway" as const }]) expect(providerOf(a)).toBe(coreProviderOf(a));
 });
 
 test("the renderer's provider table equals core's", () => {
@@ -19,6 +19,7 @@ test("cliName: Claude Code for Claude, the command for the others", () => {
   expect(cliName("claude")).toBe("Claude Code");
   expect(cliName("antigravity")).toBe("agy");
   expect(cliName("cursor")).toBe("agent");
+  expect(cliName("gateway")).toBe("Claude Code");
 });
 
 test("an unknown provider gets core's safe row, and the owner sees its own name as the program", () => {
