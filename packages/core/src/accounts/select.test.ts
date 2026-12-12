@@ -113,6 +113,11 @@ describe("selectAccount exclusions", () => {
     const r = pick([c]);
     expect(!r.ok && r.exclusions[0]?.reason).toBe("not-logged-in");
   });
+  it("no-plan excludes", () => {
+    const c = cand("A", 10, { status: { connection: { state: "no-plan", checkedAt: NOW } } });
+    const r = pick([c]);
+    expect(!r.ok && r.exclusions[0]?.reason).toBe("no-plan");
+  });
   it("an account gets only the first exclusion that applies (off before reserve)", () => {
     const r = pick([cand("A", 99, { account: { accepting: false } })]);
     expect(r).toEqual({ ok: false, exclusions: [{ accountId: "A", name: "A", reason: "off" }] });

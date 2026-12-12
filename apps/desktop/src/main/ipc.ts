@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   CLAUDE_NOT_FOUND,
   checkAccount,
+  mergeChecked,
   expandHome,
   folderAllowed,
   installShim,
@@ -339,12 +340,16 @@ export function createApi(deps: ApiDeps): MainApi {
       ),
 
     async checkAccount(id) {
-      const connection = await checkAccount(accountOrThrow(id), { exec: deps.exec, which: deps.which });
-      // The check takes a while; re-read the status now so a quota update that landed meanwhile survives.
+      const checked = await checkAccount(accountOrThrow(id), { exec: deps.exec, which: deps.which });
+      let connection = checked;
+      // The check takes a while; re-read the status now so a quota update that landed meanwhile survives. A no-plan
+      // mark outlives a check that only sees the login.
       await written(() =>
         repos.tx(() => {
           if (!repos.accounts.get(id)) return;
-          repos.status.set({ ...(repos.status.get(id) ?? { accountId: id }), connection });
+          const current = repos.status.get(id) ?? { accountId: id };
+          connection = mergeChecked(current.connection, checked);
+          repos.status.set({ ...current, connection });
         }),
       );
       autoInstall(); // a config dir typed by hand is created by `claude auth login`, after loginAccount ran; never throws

@@ -39,7 +39,7 @@ The worker's answer is **stdout**. Everything else (the `[aolangai] …` lines) 
 
 Exit codes:
 - `0`: done, use stdout as the result.
-- `1`: the run failed or timed out. Read stderr. The worker may have left some files half-edited: check `git status` in `--cwd` before retrying. Do not retry the same run more than once without telling the user.
+- `1`: the run failed or timed out. Read stderr. If it says an account cannot use its Claude plan (or Claude Code can't use the subscription), tell the user that account needs its plan paid or renewed; aolangai leaves it out of later runs by itself. The worker may have left some files half-edited: check `git status` in `--cwd` before retrying. Do not retry the same run more than once without telling the user.
 - `2`: refused before running, or bad usage. Read the reason on stderr. If the user asked you to delegate, tell them why it was refused and do not do the work yourself unless they say so. If delegating was your own idea, do the work yourself.
 - `3`: the run hit a usage limit and no other account could take the task over (aolangai already moves it to another account by itself, up to twice). Do not retry. Tell the user, with the reasons on stderr; the worker may have left part of the work in `--cwd`, so check `git status` there.
 - `130`: the run was stopped on purpose. Do not retry.

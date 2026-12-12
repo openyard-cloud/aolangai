@@ -45,3 +45,11 @@ test("no data yet", () => {
   expect(html(undefined)).toContain("No data yet");
   expect(html({ accountId: "p" })).toContain("No data yet");
 });
+
+test("an account that cannot use its plan shows no bars: its old numbers are not its state", () => {
+  const h = html({ ...FRESH, pollError: "Claude gave no quota numbers for this account (no Claude plan?)", connection: { state: "no-plan", checkedAt: NOW } });
+  expect(h).not.toContain('class="quota-row"');
+  expect(h).not.toContain("15%");
+  expect(h).not.toContain("No data yet");
+  expect(h).toContain("No quota numbers");
+});

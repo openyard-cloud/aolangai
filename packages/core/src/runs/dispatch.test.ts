@@ -469,6 +469,16 @@ describe("dispatch: guards", () => {
     expect(asked).toEqual(["a"]);
   });
 
+  it("still asks an account without a plan, and takes it again once its numbers come back", async () => {
+    addAccount("a");
+    repos.status.set({ accountId: "a", connection: { state: "no-plan", checkedAt: 1 } });
+    usage = { a: 10 };
+    const run = await dispatch(deps(), req());
+    expect(asked).toEqual(["a"]);
+    expect(run).toMatchObject({ status: "done", accountId: "a" });
+    expect(repos.status.get("a")?.connection?.state).toBe("connected");
+  });
+
   it("notes missing numbers for a forced account too", async () => {
     addAccount("a");
     const run = await dispatch(deps({ fetch: undefined }), req({ account: "Claude A" }));
@@ -569,6 +579,26 @@ describe("dispatch: outcomes", () => {
     const s = repos.status.get("a");
     expect(s?.connection?.state).toBe("not-logged-in");
     expect(s?.fiveHour?.usedPct).toBe(77);
+  });
+
+  it("marks the account without a plan when Claude Code may not use its subscription", async () => {
+    addAccount("a");
+    quota("a", 10);
+    const text = "Claude Code can't use your Claude subscription, usually because a payment is past due · Pay or renew at https://claude.ai/settings/billing";
+    script({ lines: [{ type: "result", subtype: "success", is_error: true, api_error_status: 403, api_error_code: "oauth_not_allowed_for_organization", result: text }] });
+    const run = await dispatch(deps(), req());
+    expect(run).toMatchObject({ status: "failed", error: text });
+    expect(repos.status.get("a")?.connection).toMatchObject({ state: "no-plan" });
+  });
+
+  it("leaves an account without a plan out of the choice", async () => {
+    addAccount("a");
+    addAccount("b");
+    quota("a", 5);
+    quota("b", 50);
+    repos.status.set({ ...repos.status.get("a")!, connection: { state: "no-plan", checkedAt: 1 } });
+    const run = await dispatch(deps(), req());
+    expect(run.accountId).toBe("b");
   });
 
   it("puts two simultaneous dispatches on two connections onto different accounts", async () => {

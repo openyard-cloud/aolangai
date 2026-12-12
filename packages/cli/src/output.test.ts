@@ -208,6 +208,21 @@ describe("status", () => {
       "E  accepting  5h 10%  running 0",
     ]);
   });
+  it("an account that cannot run says why, in text and in JSON", () => {
+    const accounts = [acct("b", "B"), acct("c", "C"), acct("d", "D")];
+    const statuses: AccountStatus[] = [
+      { accountId: "b", sevenDay: { usedPct: 38 }, connection: { state: "no-plan", checkedAt: now } },
+      { accountId: "c", connection: { state: "not-logged-in", checkedAt: now } },
+      { accountId: "d", fiveHour: { usedPct: 10 }, connection: { state: "connected", checkedAt: now } },
+    ];
+    const report = statusReport(accounts, statuses, [], now);
+    expect(report.accounts.map((a) => a.cannotRun)).toEqual(["no-plan", "not-logged-in", null]);
+    expect(statusText(report, now)).toEqual([
+      "B  accepting  cannot use its Claude plan  running 0",
+      "C  accepting  no data yet  not logged in  running 0",
+      "D  accepting  5h 10%  running 0",
+    ]);
+  });
   it("a limit that ends on another day names the day", () => {
     const statuses: AccountStatus[] = [{ accountId: "b", sevenDay: { usedPct: 100 }, limit: { message: "m", until: new Date(2030, 0, 18, 8, 0).getTime(), at: now - MIN } }];
     expect(statusText(statusReport([acct("b", "B")], statuses, [], now), now)).toEqual(["B  accepting  week 100%  limited until 18 Jan 08:00  running 0"]);
@@ -245,6 +260,7 @@ describe("status", () => {
           sevenDay: { usedPct: 3 },
           models: [{ name: "Fable", usedPct: 40 }],
           limit: { message: "m", until: now + 10 * MIN },
+          cannotRun: null,
           running: 1,
         },
       ],
@@ -253,7 +269,7 @@ describe("status", () => {
   });
   it("the json model uses null, never a missing field, for what is unknown", () => {
     const r = statusReport([acct("b", "B")], [], [run(1, "b")], now);
-    expect(r.accounts[0]).toEqual({ id: "b", name: "B", accepting: true, usedPct: null, fiveHour: null, sevenDay: null, models: [], limit: null, running: 1 });
+    expect(r.accounts[0]).toEqual({ id: "b", name: "B", accepting: true, usedPct: null, fiveHour: null, sevenDay: null, models: [], limit: null, cannotRun: null, running: 1 });
     expect(r.running[0]!.label).toBeNull();
   });
 });

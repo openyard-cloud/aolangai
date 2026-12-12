@@ -27,7 +27,9 @@ export interface AccountLimit {
   until?: number;
   at: number;
 }
-export type ConnectionState = "not-installed" | "not-logged-in" | "connected" | "error";
+/** `no-plan`: logged in, but Claude refuses to let Claude Code use the subscription (e.g. a payment past due, the plan
+ * cancelled). Only a run can tell; `claude auth status` still says connected. */
+export type ConnectionState = "not-installed" | "not-logged-in" | "no-plan" | "connected" | "error";
 export interface ConnectionStatus {
   state: ConnectionState;
   detail?: string;

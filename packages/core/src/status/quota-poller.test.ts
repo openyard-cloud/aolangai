@@ -91,6 +91,13 @@ describe("refreshQuota", () => {
     expect(res).toMatchObject({ fiveHour: { usedPct: 15 }, pollError: "The account has no quota numbers (not logged in?)" });
   });
 
+  test("an answer that has rate limits but no numbers says so, without blaming the login", async () => {
+    const repos = setup();
+    await refreshQuota(repos, async () => RESPONSE, account("p"));
+    const res = await refreshQuota(repos, async () => ({ subscription_type: "pro", rate_limits_available: true, rate_limits: null }), account("p"));
+    expect(res).toMatchObject({ fiveHour: { usedPct: 15 }, pollError: "Claude gave no quota numbers for this account (no Claude plan?)" });
+  });
+
   test("an answer with no readable window is a failure, not a healthy account", async () => {
     const repos = setup();
     await refreshQuota(repos, async () => FULL_5H, account("p"));
@@ -177,13 +184,15 @@ describe("refreshQuota", () => {
     expect(res.limit).toMatchObject({ model: "Fable" });
   });
 
-  test("a good answer marks a not-logged-in account connected, and leaves other states alone", async () => {
-    const repos = setup(["p", "q", "r"]);
+  test("a good answer marks a not-logged-in or no-plan account connected, and leaves other states alone", async () => {
+    const repos = setup(["p", "q", "r", "s"]);
     repos.status.set({ accountId: "p", connection: { state: "not-logged-in", checkedAt: 1 } });
+    repos.status.set({ accountId: "s", connection: { state: "no-plan", detail: "payment past due", checkedAt: 1 } });
     repos.status.set({ accountId: "q", connection: { state: "connected", detail: "max", checkedAt: 1 } });
     repos.status.set({ accountId: "r", connection: { state: "error", detail: "x", checkedAt: 1 } });
-    for (const id of ["p", "q", "r"]) await refreshQuota(repos, async () => RESPONSE, account(id));
+    for (const id of ["p", "q", "r", "s"]) await refreshQuota(repos, async () => RESPONSE, account(id));
     expect(stored(repos, "p")?.connection).toEqual({ state: "connected", checkedAt: NOW });
+    expect(stored(repos, "s")?.connection).toEqual({ state: "connected", checkedAt: NOW });
     expect(stored(repos, "q")?.connection).toEqual({ state: "connected", detail: "max", checkedAt: 1 });
     expect(stored(repos, "r")?.connection).toEqual({ state: "error", detail: "x", checkedAt: 1 });
   });

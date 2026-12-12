@@ -64,7 +64,8 @@ const oneLine = (s: string) => s.replace(/\s*[\r\n\t\u2028\u2029]+\s*/g, " ");
 
 /**
  * The quota lines of the tray menu, one per account in `state.accounts` order: `<name>  5h N% · week N% · limited until HH:MM`
- * (`limited until 18 Nov HH:MM` when the limit ends on another day).
+ * (`limited until 18 Nov HH:MM` when the limit ends on another day). An account without a plan reads
+ * `<name>  cannot use its Claude plan` instead: its numbers are from before, and it takes no work until the plan is back.
  * Same rounding, clock and limit rule as the command's status text; no per-model windows, no running count.
  */
 export function trayQuotaLines(state: AppState, now: number): string[] {
@@ -77,6 +78,7 @@ export function trayQuotaLines(state: AppState, now: number): string[] {
       s?.sevenDay ? `week ${Math.round(s.sevenDay.usedPct)}%` : undefined,
       limited ? (limit.until !== undefined ? limitedUntil(limit.until, now) : "limited") : undefined,
     ].filter((x): x is string => x !== undefined);
+    if (s?.connection?.state === "no-plan") return `${oneLine(a.name)}  cannot use its Claude plan`;
     return `${oneLine(a.name)}  ${parts.length > 0 ? parts.join(" · ") : "no data yet"}`;
   });
 }

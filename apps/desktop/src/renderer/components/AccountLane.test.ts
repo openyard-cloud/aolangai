@@ -136,6 +136,13 @@ test("not logged in: has a Log in button; Claude Code not installed; connection 
   expect(ok).not.toContain(">Log in<");
 });
 
+test("no plan: says the account cannot use its Claude plan, with Claude's text as the tooltip", () => {
+  const h = html({ accounts: [account()], statuses: [status({ connection: { state: "no-plan", detail: "Claude Code can't use your Claude subscription", checkedAt: NOW } })] });
+  expect(h).toContain("Cannot use its Claude plan (payment past due or plan ended?)");
+  expect(h).toContain('title="Claude Code can&#x27;t use your Claude subscription"');
+  expect(h).not.toContain(">Log in<");
+});
+
 test("over the reserve, and could not get quota", () => {
   const over = html({ accounts: [account({ reservePct: 70 })], statuses: [status({ sevenDay: { usedPct: 72 }, quotaAt: NOW })] });
   expect(over).toContain("used 72%, over the reserve of 70%");

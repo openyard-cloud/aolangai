@@ -2,7 +2,7 @@ import type { Account, AccountStatus, Limits } from "../types.js";
 import { canonicalPath, isInside } from "../guards/paths.js";
 import { expandHome } from "./env.js";
 
-export type ExclusionReason = "off" | "blocked" | "not-logged-in" | "folder" | "reserve";
+export type ExclusionReason = "off" | "blocked" | "not-logged-in" | "no-plan" | "folder" | "reserve";
 export interface Exclusion {
   accountId: string;
   name: string;
@@ -42,7 +42,7 @@ function limitActive(limit: NonNullable<AccountStatus["limit"]>, now: number): b
   return limit.until !== undefined ? limit.until > now : now - limit.at < UNKNOWN_LIMIT_MS;
 }
 
-/** The first reason that applies, in this order: off, limited, not logged in, folder, reserve; `skipReserve` is for --account. */
+/** The first reason that applies, in this order: off, limited, not logged in, no plan, folder, reserve; `skipReserve` is for --account. */
 function exclusionOf(c: Candidate, cwd: string, now: number, skipReserve: boolean): Exclusion | undefined {
   const { account, status } = c;
   const base = { accountId: account.id, name: account.name };
@@ -51,6 +51,7 @@ function exclusionOf(c: Candidate, cwd: string, now: number, skipReserve: boolea
     return { ...base, reason: "blocked", ...(status.limit.until !== undefined ? { until: status.limit.until } : {}) };
   }
   if (status?.connection?.state === "not-logged-in") return { ...base, reason: "not-logged-in" };
+  if (status?.connection?.state === "no-plan") return { ...base, reason: "no-plan" };
   if (!folderAllowed(account, cwd)) return { ...base, reason: "folder" };
   const used = usedPct(status);
   if (!skipReserve && used !== undefined && used >= account.reservePct) return { ...base, reason: "reserve" };

@@ -248,6 +248,16 @@ test("checkAccount writes the connection without overwriting a quota written mea
   expect(s.repos.status.get("a1")).toEqual({ accountId: "a1", fiveHour: { usedPct: 77 }, quotaAt: 2, limit: { message: "m", at: 2 }, connection: res });
 });
 
+test("checkAccount keeps a no-plan mark when the login looks fine, and reports it", async () => {
+  const s = setup();
+  insertAccount(s.repos);
+  const noPlan = { state: "no-plan" as const, detail: "Claude Code can't use your Claude subscription", checkedAt: 1 };
+  s.repos.status.set({ accountId: "a1", connection: noPlan });
+  s.handlers.exec = async () => ({ code: 0, stdout: JSON.stringify({ loggedIn: true, subscriptionType: "pro" }) });
+  expect(await s.api.checkAccount("a1")).toEqual(noPlan);
+  expect(s.repos.status.get("a1")?.connection).toEqual(noPlan);
+});
+
 test("checkAccount creates the status row when there is none, and does not recreate the row of an account just deleted", async () => {
   const s = setup();
   insertAccount(s.repos);

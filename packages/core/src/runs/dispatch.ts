@@ -149,6 +149,7 @@ async function refreshCandidates(deps: DispatchDeps, fetch: UsageFetch, req: Dis
       accounts = named.length === 1 ? named : []; // an unknown or ambiguous name is refused later, in order
     }
     const eligible = accounts.filter(
+      // An account without a plan is still asked: numbers coming back is how a paid plan is noticed.
       (a) => a.accepting && repos.status.get(a.id)?.connection?.state !== "not-logged-in" && folderAllowed(a, cwd),
     );
     await refreshStale(repos, fetch, eligible, limits.quotaStaleMs, deps.now);
@@ -272,14 +273,16 @@ function recordOutcome(deps: DispatchDeps, runId: number, accountId: string, out
         repos.runs.update(runId, { status: "limited", error: out.message, sessionId, finishedAt: now });
         markLimited(repos, accountId, out.message, now);
         break;
-      case "failed":
+      case "failed": {
         repos.runs.update(runId, { status: "failed", error: out.error, sessionId, finishedAt: now });
-        if (/not logged in/i.test(out.error)) {
+        const state = /not logged in/i.test(out.error) ? "not-logged-in" : isNoPlanError(out.error) ? "no-plan" : undefined;
+        if (state) {
           // Read now, not before the run: the poller or the app may have written this status meanwhile.
           const current = repos.status.get(accountId) ?? { accountId };
-          repos.status.set({ ...current, connection: { state: "not-logged-in", detail: cut(out.error, DETAIL_CAP), checkedAt: now } });
+          repos.status.set({ ...current, connection: { state, detail: cut(out.error, DETAIL_CAP), checkedAt: now } });
         }
         break;
+      }
       case "stopped":
         repos.runs.update(runId, { status: "stopped", sessionId, finishedAt: now });
         break;
@@ -294,4 +297,13 @@ function recordCrash(deps: DispatchDeps, run: Run, e: unknown): void {
   } catch {
     // the store itself is failing; the row is swept as failed once this process is gone
   }
+}
+
+/**
+ * Claude Code's text when Claude will not let it use the account's subscription (API error 403
+ * oauth_not_allowed_for_organization), e.g. "Claude Code can't use your Claude subscription, usually because a payment
+ * is past due". The account is logged in but cannot run until the plan is paid again.
+ */
+export function isNoPlanError(text: string): boolean {
+  return /can['’]t use your Claude subscription|oauth_not_allowed_for_organization/i.test(text);
 }
