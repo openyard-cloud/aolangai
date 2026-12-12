@@ -1,18 +1,20 @@
+import { providerInfo } from "../providers.js";
 import { providerOf, type ConnectionState, type ConnectionStatus, type Account } from "../types.js";
 import { quotaFromAgyUsage } from "./quota.js";
-import { AGY_NOT_FOUND, AGY_NOT_LOGGED_IN, CLAUDE_NOT_FOUND, childEnv } from "../accounts/env.js";
+import { AGENT_NOT_FOUND, AGY_NOT_FOUND, AGY_NOT_LOGGED_IN, CLAUDE_NOT_FOUND, childEnv } from "../accounts/env.js";
+import { cursorProbeEnv } from "./cursor-usage.js";
 
 export interface CheckDeps {
   exec(cmd: string, args: string[], env: Record<string, string>): Promise<{ code: number; stdout: string }>;
   which(cmd: string): string | null;
   /** Asks agy for its quota (`agy /usage`) as this account; `signal` abandons a hung ask. Needed to check a Gemini account. */
   agyUsage?: (a: Account, signal: AbortSignal) => Promise<unknown>;
-  /** How long agy has to answer. Default 15 s; tests shorten it. */
+  /** How long agy (or `agent status`) has to answer. Default 15 s; tests shorten it. */
   limitMs?: number;
 }
 
-/** How long agy has to answer a connection check. */
-export const AGY_CHECK_LIMIT_MS = 15_000;
+/** How long agy (its quota) or agent (`agent status`) has to answer a connection check. */
+export const CHECK_LIMIT_MS = 15_000;
 
 const status = (state: ConnectionState, detail?: string): ConnectionStatus => ({ state, ...(detail ? { detail } : {}), checkedAt: Date.now() });
 
@@ -27,7 +29,10 @@ export function mergeChecked(prev: ConnectionStatus | undefined, checked: Connec
 
 /** Checks whether an account can run, without ever sending a prompt to a model. */
 export async function checkAccount(account: Account, deps: CheckDeps): Promise<ConnectionStatus> {
-  if (providerOf(account) === "antigravity") return checkAgy(account, deps);
+  const { cli } = providerInfo(account);
+  if (cli === "agy") return checkAgy(account, deps);
+  if (cli === "agent") return checkCursor(account, deps);
+  if (cli === "none") return status("not-installed", `Unknown provider "${providerOf(account)}"`);
   const claude = deps.which("claude");
   if (!claude) return status("not-installed", CLAUDE_NOT_FOUND);
   const env = childEnv(process.env, account);
@@ -46,7 +51,7 @@ export async function checkAccount(account: Account, deps: CheckDeps): Promise<C
 async function checkAgy(account: Account, deps: CheckDeps): Promise<ConnectionStatus> {
   if (!deps.which("agy")) return status("not-installed", AGY_NOT_FOUND);
   if (!deps.agyUsage) return status("error", "The agy quota check is not available");
-  const limitMs = deps.limitMs ?? AGY_CHECK_LIMIT_MS;
+  const limitMs = deps.limitMs ?? CHECK_LIMIT_MS;
   const ac = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const TIMEOUT = Symbol("timeout");
@@ -66,5 +71,45 @@ async function checkAgy(account: Account, deps: CheckDeps): Promise<ConnectionSt
   } finally {
     clearTimeout(timer);
     ac.abort(); // harmless once the ask is over
+  }
+}
+
+/**
+ * A Cursor account is connected when `agent status --format json` says it is logged in. The answer is untrusted and
+ * carries the owner's e-mail and name: only the login state is read from it, nothing else is kept.
+ */
+async function checkCursor(account: Account, deps: CheckDeps): Promise<ConnectionStatus> {
+  const agent = deps.which("agent");
+  if (!agent) return status("not-installed", AGENT_NOT_FOUND);
+  const limitMs = deps.limitMs ?? CHECK_LIMIT_MS;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const TIMEOUT = Symbol("timeout");
+  try {
+    const out = await Promise.race([
+      deps.exec(agent, ["status", "--format", "json"], cursorProbeEnv(process.env, account)),
+      new Promise<typeof TIMEOUT>((resolve) => (timer = setTimeout(() => resolve(TIMEOUT), limitMs))),
+    ]);
+    if (out === TIMEOUT) return status("error", `agent status did not answer in ${Math.round(limitMs / 1000)} s`);
+    const state = agentLogin(out.stdout);
+    return state === "connected" ? status("connected", "Cursor") : state === "not-logged-in" ? status("not-logged-in") : status("error", "Could not read the output of agent status");
+  } catch (e) {
+    return status("error", e instanceof Error ? e.message : String(e));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The login state in what `agent status` printed: its JSON (`isAuthenticated`), else its text form. */
+function agentLogin(stdout: string): "connected" | "not-logged-in" | undefined {
+  try {
+    const parsed = JSON.parse(stdout) as unknown;
+    const auth = typeof parsed === "object" && parsed !== null ? (parsed as { isAuthenticated?: unknown }).isAuthenticated : undefined;
+    if (auth === true) return "connected";
+    if (auth === false) return "not-logged-in";
+    return undefined;
+  } catch {
+    if (/\bnot logged in\b/i.test(stdout)) return "not-logged-in";
+    if (/\u2713\s*logged in\b|\blogged in as\b/i.test(stdout)) return "connected";
+    return undefined;
   }
 }

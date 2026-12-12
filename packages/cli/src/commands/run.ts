@@ -2,18 +2,22 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   isNoPlanError,
+  AGENT_NOT_FOUND,
   AGY_NOT_FOUND,
   CLAUDE_NOT_FOUND,
   DispatchRefused,
   createAgyUsageFetcher,
+  createCursorUsageFetcher,
   createProviderFetch,
   createUsageFetcher,
   dispatch,
   findExecutable,
+  providerInfo,
   providerOf,
   processStart,
   usedPct,
   callerOfRun,
+  type Account,
   type Caller,
   type DispatchRequest,
   type Repos,
@@ -113,15 +117,16 @@ function callerFor(o: RunOptions, c: RunContext): Caller | undefined {
 }
 
 /**
- * The account a run is for. A named account wins. A retry of a Gemini run stays on the Gemini account: Gemini is used only
- * when named, so the retry counts as named (no failover). A retry of a Claude run is left unnamed and never goes to Gemini.
+ * The account a run is for. A named account wins. A retry of a run on a named-only account (Gemini, Cursor) stays on it:
+ * it is used only when named, so the retry counts as named (no failover). A retry of a Claude run is left unnamed and
+ * never goes to a named-only account.
  */
 function accountFor(o: RunOptions, c: RunContext): string | undefined {
   if (o.account !== undefined || o.retryOf === undefined) return o.account;
   try {
     const earlier = c.repos.runs.get(o.retryOf);
     const account = earlier ? c.repos.accounts.get(earlier.accountId) : undefined;
-    return account && providerOf(account) === "antigravity" ? account.name : undefined;
+    return account && providerInfo(account).namedOnly ? account.name : undefined;
   } catch {
     return undefined;
   }
@@ -139,8 +144,9 @@ export async function runCommand(o: RunOptions, c: RunContext): Promise<number> 
   }
   const claudePath = findExecutable("claude") ?? undefined;
   const agyPath = findExecutable("agy") ?? undefined;
-  if (!claudePath && !agyPath) {
-    io.err(`${PREFIX}${CLAUDE_NOT_FOUND}\n${PREFIX}${AGY_NOT_FOUND}\n`);
+  const agentPath = findExecutable("agent") ?? undefined;
+  if (!claudePath && !agyPath && !agentPath) {
+    io.err(`${PREFIX}${CLAUDE_NOT_FOUND}\n${PREFIX}${AGY_NOT_FOUND}\n${PREFIX}${AGENT_NOT_FOUND}\n`);
     return 2;
   }
   const pidStart = await ownProcessStart(process.pid);
@@ -160,12 +166,15 @@ export async function runCommand(o: RunOptions, c: RunContext): Promise<number> 
     // Each account is asked by its own CLI; a CLI that is not installed is not asked.
     const quotaCwd = path.join(path.dirname(c.dbFile), "quota-probe");
     const ask = c.env.AOLANGAI_TEST_QUOTA_HANG
-      ? hangingAsk(c.env.AOLANGAI_TEST_QUOTA_HANG)
+      ? (() => { const h = hangingAsk(c.env.AOLANGAI_TEST_QUOTA_HANG!); return createProviderFetch({ claude: h, agy: h, agent: h }); })()
       : createProviderFetch({
           ...(claudePath ? { claude: createUsageFetcher({ claudePath, cwd: quotaCwd }) } : {}),
           ...(agyPath ? { agy: createAgyUsageFetcher({ agyPath, cwd: quotaCwd }) } : {}),
+          // A Cursor ask starts agent's screen (some seconds): it is made at most every 15 minutes (refreshStale).
+          ...(agentPath ? { agent: createCursorUsageFetcher({ agentPath, cwd: path.join(path.dirname(c.dbFile), "cursor-probe") }) } : {}),
         });
-    fetch = (a, signal) => ask(a, AbortSignal.any([signal, abort.signal]));
+    // `has` stays on the wrapper: dispatch leaves out the accounts of a provider that has no ask (a CLI not installed).
+    fetch = Object.assign((a: Account, signal: AbortSignal) => ask(a, AbortSignal.any([signal, abort.signal])), { has: ask.has });
   }
 
   const caller = callerFor(o, c);
@@ -174,7 +183,7 @@ export async function runCommand(o: RunOptions, c: RunContext): Promise<number> 
     dispatch(
       {
         repos,
-        paths: { claude: claudePath, agy: agyPath },
+        paths: { claude: claudePath, agy: agyPath, agent: agentPath },
         ...(fetch ? { fetch } : {}),
         env: c.env,
         now: Date.now,

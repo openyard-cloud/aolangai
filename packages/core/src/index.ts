@@ -1,7 +1,8 @@
 export * from "./types.js";
+export { PROVIDERS, providerInfo, providerInfoOf, type ProviderInfo } from "./providers.js";
 export { openDb, type Db } from "./store/db.js";
 export { createRepos, type Repos } from "./store/repos.js";
-export { AGY_NOT_FOUND, AGY_NOT_LOGGED_IN, applyClaudeConfigDir, CLAUDE_NOT_FOUND, childEnv, findExecutable, expandHome } from "./accounts/env.js";
+export { AGENT_NOT_FOUND, AGENT_NOT_LOGGED_IN, AGY_NOT_FOUND, AGY_NOT_LOGGED_IN, applyClaudeConfigDir, CLAUDE_NOT_FOUND, childEnv, findExecutable, expandHome } from "./accounts/env.js";
 export {
   selectAccount,
   folderAllowed,
@@ -13,11 +14,12 @@ export {
 } from "./accounts/select.js";
 export * from "./guards/paths.js";
 export { limitedUntil } from "./time.js";
-export { quotaFromAgyUsage, quotaFromUsageResponse, parseLimitMessage, type QuotaSnapshot } from "./status/quota.js";
-export { createAgyUsageFetcher, createProviderFetch, type AgyUsageFetcherOptions, type ProviderFetch } from "./status/agy-usage.js";
+export { quotaFromAgyUsage, quotaFromCursorUsage, quotaFromUsageResponse, parseLimitMessage, screenText, type QuotaSnapshot } from "./status/quota.js";
+export { canAsk, createAgyUsageFetcher, createProviderFetch, type AgyUsageFetcherOptions, type ProviderFetch } from "./status/agy-usage.js";
+export { CURSOR_USAGE_LIMIT_MS, createCursorUsageFetcher, type CursorUsageFetcherOptions, type CursorUsageTiming } from "./status/cursor-usage.js";
 export { createUsageFetcher, type QueryFn, type UsageFetch, type UsageFetcherOptions } from "./status/usage-fetcher.js";
 export { checkAccount, mergeChecked, type CheckDeps } from "./status/connection.js";
-export { POLL_BACKOFF_MS, POLL_TIMEOUT_MS, QuotaPoller, markLimited, refreshQuota, refreshStale } from "./status/quota-poller.js";
+export { CURSOR_ASK_EVERY_MS, CURSOR_POLL_TIMEOUT_MS, POLL_BACKOFF_MS, POLL_TIMEOUT_MS, QuotaPoller, markLimited, refreshQuota, refreshStale } from "./status/quota-poller.js";
 export {
   DEFAULT_PERMISSION_MODE,
   READ_ONLY_ARGS,
@@ -29,6 +31,7 @@ export {
   type ClaudeRunRequest,
 } from "./runs/claude-run.js";
 export { DEFAULT_AGY_MODE, READ_ONLY_AGY_MODE, agyArgs, agyEnv, runAgy, type AgyRunRequest } from "./runs/agy-run.js";
+export { cursorArgs, cursorEnv, runCursor, type CursorRunRequest } from "./runs/cursor-run.js";
 export { superviseProcess, type ProcessSpec, type SuperviseOptions, type WorkerLabel, type WorkerOutcome } from "./runs/supervise.js";
 export { DispatchRefused, dispatch, isNoPlanError, type DispatchDeps, type DispatchRequest, type RefuseCode } from "./runs/dispatch.js";
 export { LOST_DISPATCHER, processStart, stopAll, stopRun, sweepDeadRuns, type ControlOptions } from "./runs/control.js";

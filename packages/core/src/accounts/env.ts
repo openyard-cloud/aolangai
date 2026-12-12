@@ -52,8 +52,12 @@ export const CLAUDE_SEARCH_DIRS = [path.join(os.homedir(), ".local/bin"), "/opt/
 export const CLAUDE_NOT_FOUND = "The claude command was not found on the PATH or in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, /usr/bin or /bin";
 /** Same for `agy`, the command that runs Gemini accounts. */
 export const AGY_NOT_FOUND = "The agy command was not found on the PATH or in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, /usr/bin or /bin";
+/** Same for `agent` (Cursor CLI), the command that runs Cursor accounts. */
+export const AGENT_NOT_FOUND = "The agent command (Cursor CLI) was not found on the PATH or in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, /usr/bin or /bin";
 /** What an agy ask rejects with when agy wants a login (the poller and Check turn it into the not-logged-in state). */
 export const AGY_NOT_LOGGED_IN = "agy is not logged in";
+/** Same for `agent` (Cursor CLI): its screen asked for a login, or `agent status` says it is not logged in. */
+export const AGENT_NOT_LOGGED_IN = "agent is not logged in";
 
 /** Finds an executable on PATH plus the usual macOS install dirs (GUI apps start with a short PATH). */
 export function findExecutable(cmd: string): string | null {

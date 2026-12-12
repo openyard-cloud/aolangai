@@ -3,12 +3,12 @@ import { clock, fullTime } from "../view/format.js";
 import { isStale, limitLine, quotaRows } from "../view/quota.js";
 
 /** Plan quota of one subscription account, on its lane. All text is plain (no HTML). */
-export function AccountQuota({ status, now }: { status: AccountStatus | undefined; now: number }) {
+export function AccountQuota({ status, now, askEveryMs }: { status: AccountStatus | undefined; now: number; askEveryMs?: number }) {
   // Claude refuses the account's plan: the numbers kept from before say nothing about it now.
   const noPlan = status?.connection?.state === "no-plan";
   const rows = status && !noPlan ? quotaRows(status, now) : [];
   const limit = status ? limitLine(status) : null;
-  const stale = !status || isStale(status, now);
+  const stale = !status || isStale(status, now, askEveryMs);
   return (
     <div className={`quota${stale ? " stale" : ""}`}>
       {rows.map((r) => (

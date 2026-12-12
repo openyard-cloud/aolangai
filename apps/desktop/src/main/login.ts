@@ -128,3 +128,18 @@ export function agyStartOsascriptArgs(agyPath: string, cwd: string): string[] {
 export function agyResumeOsascriptArgs(agyPath: string, cwd: string, conversationId: string): string[] {
   return terminalArgs(`cd ${shellQuote(cwd)} && ${shellQuote(agyPath)} --conversation ${shellQuote(conversationId)}`);
 }
+
+/** osascript arguments that open Terminal on `agent login` (Cursor account): agent opens the browser itself; the app never sees the token. */
+export function agentLoginOsascriptArgs(agentPath: string): string[] {
+  return terminalArgs(`${shellQuote(agentPath)} login`);
+}
+
+/** osascript arguments that open Terminal in `cwd` and start an interactive agent (Cursor account). */
+export function agentStartOsascriptArgs(agentPath: string, cwd: string): string[] {
+  return terminalArgs(`cd ${shellQuote(cwd)} && ${shellQuote(agentPath)}`);
+}
+
+/** osascript arguments that open Terminal in the run's folder and continue its agent session. */
+export function agentResumeOsascriptArgs(agentPath: string, cwd: string, sessionId: string): string[] {
+  return terminalArgs(`cd ${shellQuote(cwd)} && ${shellQuote(agentPath)} --resume ${shellQuote(sessionId)}`);
+}

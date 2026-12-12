@@ -141,6 +141,15 @@ describe("refusals", () => {
       "- Claude: claude not installed",
     ]);
   });
+  it("an account of an unknown provider names the provider, without crashing", () => {
+    const ex: Exclusion[] = [{ accountId: "x", name: "Odd", reason: "not-installed" }];
+    expect(refusalLines("no-account", "m", ex, () => ({ reservePct: 90, provider: "mystery" as never }), limits, now)).toEqual(["[aolangai] m", "- Odd: mystery not installed"]);
+  });
+  it("a Cursor account that is not installed names agent", () => {
+    const ex: Exclusion[] = [{ accountId: "u", name: "Cursor", reason: "not-installed" }];
+    const lookup = () => ({ reservePct: 90, provider: "cursor" as const });
+    expect(refusalLines("no-account", "m", ex, lookup, limits, now)).toEqual(["[aolangai] m", "- Cursor: agent not installed"]);
+  });
   it("a limit that ends on another day names the day: limited until 16 Jan 14:00", () => {
     const ex: Exclusion[] = [
       { accountId: "b", name: "B", reason: "blocked", until: at(14, 0) + 24 * 60 * MIN },
@@ -288,6 +297,12 @@ describe("status", () => {
     const report = statusReport([g], statuses, [], now);
     expect(report.accounts[0]!.provider).toBe("antigravity");
     expect(statusText(report, now)).toEqual(["Gemini (Gemini)  accepting  week 3%  running 0"]);
+  });
+  it("a Cursor account is marked (Cursor) in the text and in the json", () => {
+    const c = acct("c", "Cursor", { provider: "cursor" });
+    const report = statusReport([c], [{ accountId: "c", sevenDay: { usedPct: 3 } }], [], now);
+    expect(report.accounts[0]!.provider).toBe("cursor");
+    expect(statusText(report, now)).toEqual(["Cursor (Cursor)  accepting  week 3%  running 0"]);
   });
   it("the json model uses null, never a missing field, for what is unknown", () => {
     const r = statusReport([acct("b", "B")], [], [run(1, "b")], now);

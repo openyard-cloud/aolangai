@@ -89,6 +89,81 @@ export function quotaFromAgyUsage(res: unknown): QuotaSnapshot | null {
 }
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/**
+ * The text of what a program drew on a terminal: colours, links and other escapes dropped, a cursor-forward
+ * (`ESC[nC`) turned into n spaces and any other cursor move or erase into a line break.
+ */
+export function screenText(raw: string): string {
+  return raw
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?/g, "") // OSC: links, title, terminal queries
+    .replace(/\x1b\[(\d*)C/g, (_m, n: string) => " ".repeat(Math.min(Number(n || 1), 500)))
+    .replace(/\x1b\[[0-9;:?<>=]*m/g, "") // colours
+    .replace(/\x1b\[[0-9;:?<>=]*[ -/]*[@-~]/g, "\n") // other CSI: cursor moves, erases, modes
+    .replace(/\x1b[@-_]?/g, "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
+}
+
+/** The last match of a global regex in `text`. */
+function lastMatch(re: RegExp, text: string): RegExpExecArray | undefined {
+  let found: RegExpExecArray | undefined;
+  for (let m = re.exec(text); m; m = re.exec(text)) found = m;
+  return found;
+}
+
+const DAY_MS = 24 * 60 * 60_000;
+
+/**
+ * Local midnight of the next `<Mon> <day>` after `now`. On the day itself the reset is due some time today, so the
+ * answer is the end of today rather than a year later. A day that does not exist this year (Feb 29) is taken next
+ * year when it exists then. Undefined otherwise.
+ */
+function nextLocalDate(mon: string, day: number, now: number): number | undefined {
+  const mo = MONTHS.indexOf(mon.toLowerCase());
+  if (mo < 0 || day < 1 || day > 31) return undefined;
+  const at = (y: number) => {
+    const d = new Date(y, mo, day);
+    return d.getMonth() === mo && d.getDate() === day ? d.getTime() : undefined;
+  };
+  const year = new Date(now).getFullYear();
+  const t = at(year);
+  if (t === undefined || t > now) return t ?? at(year + 1);
+  if (now - t < DAY_MS) return new Date(year, mo, day + 1).getTime();
+  return at(year + 1);
+}
+
+const CURSOR_ROWS = ["Included", "Auto", "API"] as const;
+
+/**
+ * What agent's interactive `/usage` panel shows (the screen text, escapes allowed): rows `Included N% used`,
+ * `Auto N% used`, `API N% used` (label and number on one line or two), `Resets <Mon> <D>`, `On-Demand Enabled|Disabled`.
+ * The rows become `models` with the reset date (local midnight) as `resetsAt`; Included is the plan's own use. Included
+ * at 100 % with on-demand off blocks the account until the reset. A panel drawn more than once is read from its last
+ * drawing. No readable Included row: null, the text proves nothing.
+ */
+export function quotaFromCursorUsage(text: unknown, now: number = Date.now()): (QuotaSnapshot & { onDemand?: boolean }) | null {
+  if (typeof text !== "string") return null;
+  const t = screenText(text);
+  const resets = lastMatch(/\bResets\s+([A-Za-z]{3})[A-Za-z]*\.?\s+(\d{1,2})\b/g, t);
+  const resetsAt = resets ? nextLocalDate(resets[1]!, Number(resets[2]), now) : undefined;
+  const models: (QuotaWindow & { name: string })[] = [];
+  for (const name of CURSOR_ROWS) {
+    const m = lastMatch(new RegExp(`(?:^|\\s)${name}\\s+(\\d{1,3}(?:\\.\\d+)?)\\s*% used`, "g"), t);
+    const w = m ? windowOf(Number(m[1]), resetsAt) : undefined;
+    if (w) models.push({ name, ...w });
+  }
+  const included = models.find((m) => m.name === "Included");
+  if (!included) return null;
+  const out: QuotaSnapshot & { onDemand?: boolean } = { models };
+  const onDemand = lastMatch(/\bOn-Demand\s+(Enabled|Disabled)\b/gi, t);
+  if (onDemand) out.onDemand = onDemand[1]!.toLowerCase() === "enabled";
+  if (included.usedPct >= 100 && out.onDemand === false) {
+    out.blocked = { message: "Out of included Cursor usage", ...(resetsAt !== undefined ? { until: resetsAt } : {}) };
+  }
+  return out;
+}
+
 const RESETS = /resets (?:([A-Za-z]{3}) (\d{1,2}) at )?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?: \(([^)]+)\))?/i;
 
 /** Offset (ms) of `timeZone` from UTC at instant `t`; throws RangeError for an unknown zone. */

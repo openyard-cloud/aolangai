@@ -11,6 +11,7 @@ import { createRepos, type Repos } from "../store/repos.js";
 import { installFakeClaude, type FakeClaude } from "../testing/fake-claude.js";
 import type { Account, AccountStatus, Run } from "../types.js";
 import type { UsageFetch } from "../status/quota-poller.js";
+import { createProviderFetch } from "../status/agy-usage.js";
 import { processStart, sweepDeadRuns } from "./control.js";
 import { DispatchRefused, dispatch, type DispatchDeps, type DispatchRequest, type RefuseCode } from "./dispatch.js";
 
@@ -36,6 +37,7 @@ let proj: string;
 let dbFile: string;
 let logFile: string;
 let agyLogFile: string;
+let agentLogFile: string;
 let repos: Repos;
 let savedEnv: NodeJS.ProcessEnv;
 const extraDbs: Repos[] = [];
@@ -65,6 +67,8 @@ beforeEach(() => {
   process.env.FAKE_CLAUDE_LOG = logFile;
   agyLogFile = path.join(work, "agy-log.json");
   process.env.FAKE_AGY_LOG = agyLogFile;
+  agentLogFile = path.join(work, "agent-log.json");
+  process.env.FAKE_AGENT_LOG = agentLogFile;
   repos = createRepos(openDb(dbFile));
   usage = {};
   asked = [];
@@ -86,6 +90,17 @@ function agyScript(s: object): void {
 function agyLog(): { argv: string[]; pid: number } {
   return JSON.parse(fs.readFileSync(agyLogFile, "utf8")) as { argv: string[]; pid: number };
 }
+function agentScript(s: object): void {
+  process.env.FAKE_AGENT_SCRIPT = JSON.stringify(s);
+}
+function agentLog(): { argv: string[]; stdin: string; pid: number } {
+  return JSON.parse(fs.readFileSync(agentLogFile, "utf8")) as { argv: string[]; stdin: string; pid: number };
+}
+const cursorInit = (id: string) => ({ type: "system", subtype: "init", apiKeySource: "login", session_id: id, model: "Auto" });
+const cursorDone = (id: string, result = "cursor says hi") => ({
+  type: "result", subtype: "success", is_error: false, result, session_id: id,
+  usage: { inputTokens: 5, outputTokens: 3, cacheReadTokens: 0, cacheWriteTokens: 0 },
+});
 const agyInit = (id: string) => ({ event: "init", conversation_id: id });
 const agyDone = (id: string, response = "gemini says hi") => ({
   event: "result",
@@ -122,7 +137,7 @@ function quota(id: string, pct: number, over: Partial<AccountStatus> = {}): void
   repos.status.set({ accountId: id, fiveHour: { usedPct: pct }, quotaAt: Date.now(), ...over });
 }
 function deps(over: Partial<DispatchDeps> = {}): DispatchDeps {
-  return { repos, paths: { claude: fake.claudePath, agy: fake.agyPath }, fetch, env: {}, now: Date.now, pid: process.pid, pidStart: myStart, ps: PS, ...over };
+  return { repos, paths: { claude: fake.claudePath, agy: fake.agyPath, agent: fake.agentPath }, fetch, env: {}, now: Date.now, pid: process.pid, pidStart: myStart, ps: PS, ...over };
 }
 function req(over: Partial<DispatchRequest> = {}): DispatchRequest {
   return { prompt: "do it", cwd: proj, ...over };
@@ -226,6 +241,117 @@ describe("dispatch: Gemini accounts", () => {
     const run = await dispatch(deps(), req({ account: "Gemini" }));
     expect(run.status).toBe("failed");
     expect(repos.status.get("g")?.connection).toBeUndefined();
+  });
+});
+
+describe("dispatch: Cursor accounts", () => {
+  const cursor = (over: Partial<Account> = {}) => addAccount("c", { name: "Cursor", provider: "cursor", ...over });
+
+  it("runs the fake agent when named: prompt on stdin, session stored, continued with --resume", async () => {
+    cursor();
+    agentScript({ lines: [cursorInit("s1"), cursorDone("s1")] });
+    const first = await dispatch(deps(), req({ account: "Cursor", prompt: "cursor task" }));
+    expect(first).toMatchObject({ accountId: "c", status: "done", result: "cursor says hi", sessionId: "s1", primaryWorker: true, inputTokens: 5, outputTokens: 3 });
+    expect(agentLog().argv).toEqual(["-p", "--output-format", "stream-json", "--trust"]);
+    expect(agentLog().stdin).toBe("cursor task");
+    expect(fs.existsSync(logFile)).toBe(false); // claude never started
+    expect(fs.existsSync(agyLogFile)).toBe(false);
+    expect(first.workerPid).toBe(agentLog().pid);
+    const second = await dispatch(deps(), req({ account: "Cursor" }));
+    const a = agentLog().argv;
+    expect(a[a.indexOf("--resume") + 1]).toBe("s1");
+    expect(second).toMatchObject({ status: "done", sessionId: "s1" });
+  });
+
+  it("--read-only runs it in plan mode", async () => {
+    cursor();
+    agentScript({ lines: [cursorInit("s1"), cursorDone("s1")] });
+    await dispatch(deps(), req({ account: "Cursor", readOnly: true }));
+    const a = agentLog().argv;
+    expect(a[a.indexOf("--mode") + 1]).toBe("plan");
+  });
+
+  it("an unnamed run with only a Cursor account is refused as named-only, and agent never starts", async () => {
+    cursor();
+    agentScript({ lines: [cursorInit("s1"), cursorDone("s1")] });
+    const e = await refusedWith(dispatch(deps(), req()), "no-account");
+    expect(e.exclusions).toEqual([expect.objectContaining({ accountId: "c", reason: "named-only" })]);
+    expect(fs.existsSync(agentLogFile)).toBe(false);
+  });
+
+  it("an unnamed run asks only the accounts it can choose: never a named-only (Cursor, Gemini) account", async () => {
+    addAccount("a");
+    cursor();
+    addAccount("g", { name: "Gemini", provider: "antigravity" });
+    usage = { a: 10, c: 1, g: 1 };
+    const run = await dispatch(deps(), req());
+    expect(run).toMatchObject({ status: "done", accountId: "a" });
+    expect(asked).toEqual(["a"]);
+    expect(repos.status.get("c")).toBeUndefined();
+    expect(repos.status.get("g")).toBeUndefined();
+    // named, the same account is asked
+    agentScript({ lines: [cursorInit("s1"), cursorDone("s1")] });
+    await dispatch(deps(), req({ account: "Cursor" }));
+    expect(asked).toEqual(["a", "c"]);
+  });
+
+  it("an account of a provider this build does not know is refused as not-installed (no crash), named or not, and nothing starts", async () => {
+    addAccount("x", { name: "Odd", provider: "mystery" as never });
+    const e = await refusedWith(dispatch(deps(), req({ account: "Odd" })), "no-account");
+    expect(e.exclusions).toEqual([expect.objectContaining({ accountId: "x", reason: "not-installed" })]);
+    await refusedWith(dispatch(deps(), req()), "no-account");
+    expect(asked).toEqual([]);
+    expect(fs.existsSync(logFile) || fs.existsSync(agyLogFile) || fs.existsSync(agentLogFile)).toBe(false);
+  });
+
+  it("without the agent command the named run is refused as not-installed", async () => {
+    cursor();
+    agentScript({ lines: [cursorInit("s1"), cursorDone("s1")] });
+    const e = await refusedWith(dispatch(deps({ paths: { claude: fake.claudePath, agy: fake.agyPath } }), req({ account: "Cursor" })), "no-account");
+    expect(e.exclusions).toEqual([expect.objectContaining({ accountId: "c", reason: "not-installed" })]);
+    expect(fs.existsSync(agentLogFile)).toBe(false);
+  });
+
+  it("the pre-run refresh does not ask a Cursor account, and stores no error on it", async () => {
+    cursor();
+    agentScript({ lines: [cursorInit("s1"), cursorDone("s1")] });
+    const providerFetch = createProviderFetch({ claude: fetch, agy: fetch });
+    const run = await dispatch(deps({ fetch: providerFetch }), req({ account: "Cursor" }));
+    expect(asked).toEqual([]);
+    expect(run.status).toBe("done");
+    expect(repos.status.get("c")?.pollError).toBeUndefined();
+    expect(repos.status.get("c")?.pollErrorAt).toBeUndefined();
+    expect(repos.status.get("c")?.connection).toBeUndefined();
+  });
+
+  it.each(["Not logged in", "Authentication required", "Please log in to continue"])("'%s' on a failed Cursor run marks the account not-logged-in", async (error) => {
+    cursor();
+    agentScript({ lines: [cursorInit("s1"), { type: "result", subtype: "error", is_error: true, result: error, session_id: "s1" }], exitCode: 1 });
+    const run = await dispatch(deps(), req({ account: "Cursor" }));
+    expect(run.status).toBe("failed");
+    expect(repos.status.get("c")?.connection).toMatchObject({ state: "not-logged-in" });
+  });
+
+  it("another provider's login text on a Cursor run does not mark the account", async () => {
+    cursor();
+    agentScript({ lines: [cursorInit("s1"), { type: "result", subtype: "error", is_error: true, result: "boom", session_id: "s1" }], exitCode: 1 });
+    const run = await dispatch(deps(), req({ account: "Cursor" }));
+    expect(run.status).toBe("failed");
+    expect(repos.status.get("c")?.connection).toBeUndefined();
+  });
+
+  it("Gemini and Cursor accounts together: each named run goes to its own command", async () => {
+    addAccount("g", { name: "Gemini", provider: "antigravity" });
+    cursor();
+    agyScript({ lines: [agyInit("c1"), agyDone("c1")] });
+    agentScript({ lines: [cursorInit("s1"), cursorDone("s1")] });
+    const g = await dispatch(deps(), req({ account: "Gemini" }));
+    expect(g).toMatchObject({ accountId: "g", status: "done", result: "gemini says hi" });
+    expect(fs.existsSync(agentLogFile)).toBe(false);
+    const c = await dispatch(deps(), req({ account: "Cursor" }));
+    expect(c).toMatchObject({ accountId: "c", status: "done", result: "cursor says hi" });
+    expect(agyLog().pid).toBe(g.workerPid);
+    expect(agentLog().pid).toBe(c.workerPid);
   });
 });
 
@@ -658,6 +784,21 @@ describe("dispatch: outcomes", () => {
     expect(asked).toEqual(["a"]);
   });
 
+  it("a Cursor account's numbers are not old until 5 minutes after its 15-minute ask; a Claude account's still are after 2", async () => {
+    addAccount("a");
+    addAccount("c", { name: "Cursor", provider: "cursor" });
+    agentScript({ lines: [cursorInit("s1"), cursorDone("s1")] });
+    repos.status.set({ accountId: "c", fiveHour: { usedPct: 10 }, quotaAt: Date.now() - 18 * MIN }); // asked 18 minutes ago: not asked again (15), not old (20)
+    const ok = await dispatch(deps({ fetch: undefined }), req({ account: "Cursor" }));
+    expect(ok.note).toBeUndefined();
+    repos.status.set({ accountId: "c", fiveHour: { usedPct: 10 }, quotaAt: Date.now() - 21 * MIN });
+    const old = await dispatch(deps({ fetch: undefined }), req({ account: "Cursor" }));
+    expect(old.note).toMatch(/^Using old quota numbers from \d\d:\d\d$/);
+    repos.status.set({ accountId: "a", fiveHour: { usedPct: 10 }, quotaAt: Date.now() - 3 * MIN });
+    const claude = await dispatch(deps({ fetch: undefined }), req());
+    expect(claude.note).toMatch(/^Using old quota numbers from /);
+  });
+
   it("notes old numbers of unknown age", async () => {
     addAccount("a");
     repos.status.set({ accountId: "a", fiveHour: { usedPct: 10 } });
@@ -766,6 +907,35 @@ describe("dispatch: a killed dispatcher", () => {
       await new Promise((r) => setTimeout(r, 200));
       expect(alive(workerPid)).toBe(true); // nobody killed it: the orphan exists
 
+      expect(sweepDeadRuns(repos, Date.now(), PS)).toBe(1);
+      expect(repos.runs.get(run.id)).toMatchObject({ status: "failed", error: "The delegating process was lost" });
+      expect(await until(() => (alive(workerPid!) ? undefined : true), 3_000)).toBe(true);
+    } finally {
+      child.kill("SIGKILL");
+      if (workerPid !== undefined && alive(workerPid)) process.kill(-workerPid, "SIGKILL");
+    }
+  }, 30_000);
+
+  it("the same for a named Cursor run: the orphaned agent is killed by the sweep", async () => {
+    addAccount("c", { name: "Cursor", provider: "cursor" });
+    agentScript({ early: [cursorInit("s1"), { type: "assistant", message: { content: [{ type: "text", text: "running" }] } }], delayMs: 30_000, lines: [cursorDone("s1")] });
+    const tsx = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
+    const child = spawn(
+      process.execPath,
+      ["--import", tsx, "--no-warnings", path.join(path.dirname(fileURLToPath(import.meta.url)), "../testing/dispatch-child.ts"), dbFile, proj, fake.claudePath, fake.agentPath, "Cursor"],
+      { stdio: "ignore" },
+    );
+    let workerPid: number | undefined;
+    try {
+      const run = await until(() => repos.runs.running().find((r) => r.workerPid !== undefined && r.workerPidStart !== undefined), 15_000);
+      await until(() => (repos.runEvents.list(run.id).length > 0 ? true : undefined));
+      workerPid = run.workerPid!;
+      expect(run.accountId).toBe("c");
+      const exited = new Promise((r) => child.once("exit", r));
+      child.kill("SIGKILL");
+      await exited;
+      await new Promise((r) => setTimeout(r, 200));
+      expect(alive(workerPid)).toBe(true);
       expect(sweepDeadRuns(repos, Date.now(), PS)).toBe(1);
       expect(repos.runs.get(run.id)).toMatchObject({ status: "failed", error: "The delegating process was lost" });
       expect(await until(() => (alive(workerPid!) ? undefined : true), 3_000)).toBe(true);

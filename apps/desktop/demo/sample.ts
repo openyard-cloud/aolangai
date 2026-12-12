@@ -30,6 +30,7 @@ export const PERSONAL = "personal";
 export const WORK = "work";
 export const SIDE_PROJECT = "side";
 export const GEMINI = "gemini";
+export const CURSOR = "cursor";
 
 const accounts: Account[] = [
   { id: PERSONAL, name: "Personal", accepting: false, allowedDirs: [], reservePct: 90 },
@@ -37,6 +38,8 @@ const accounts: Account[] = [
   { id: SIDE_PROJECT, name: "Side project", configDir: "~/.claude-side", accepting: true, allowedDirs: ["~/Projects/side"], reservePct: 80 },
   // A Gemini account has no config dir: agy keeps its own login. It takes work only when named.
   { id: GEMINI, name: "Gemini", provider: "antigravity", accepting: true, allowedDirs: [], reservePct: 90 },
+  // A Cursor account has no config dir either: agent keeps its own login. It takes work only when named.
+  { id: CURSOR, name: "Cursor", provider: "cursor", accepting: true, allowedDirs: [], reservePct: 90 },
 ];
 
 function statuses(now: number): AccountStatus[] {
@@ -69,6 +72,18 @@ function statuses(now: number): AccountStatus[] {
       accountId: GEMINI,
       sevenDay: { usedPct: 23, resetsAt: dayAt(now, 3, 6) },
       quotaAt: now - 55 * S,
+      connection,
+    },
+    {
+      // agent shows monthly credit use (Included, Auto, API) and the day it resets; on-demand billing is off.
+      accountId: CURSOR,
+      models: [
+        { name: "Included", usedPct: 1, resetsAt: dayAt(now, 9, 0) },
+        { name: "Auto", usedPct: 1, resetsAt: dayAt(now, 9, 0) },
+        { name: "API", usedPct: 0, resetsAt: dayAt(now, 9, 0) },
+      ],
+      onDemand: false,
+      quotaAt: now - 6 * MIN,
       connection,
     },
   ];
@@ -227,6 +242,30 @@ function runs(now: number): Run[] {
       createdAt: now - 205 * MIN,
       finishedAt: now - 201 * MIN,
     },
+    {
+      ...base,
+      id: 41,
+      label: "TODO audit",
+      prompt: "List every TODO and FIXME in src/ with its file and line. Do not change any file.",
+      cwd: APP,
+      accountId: CURSOR,
+      sessionId: "demo-session-41",
+      ...from(now, NOTES_SESSION),
+      readOnly: true,
+      status: "done",
+      result: lines(
+        "Four open notes in `src/`:",
+        "",
+        "- `src/parser.ts:58` TODO: handle a trailing comma in arrays",
+        "- `src/parser.ts:112` FIXME: nested depth is not limited",
+        "- `src/config.ts:31` TODO: remove `outDir` after 3.0",
+        "- `src/cli.ts:77` TODO: print the version with `--version`",
+      ),
+      inputTokens: 18_240,
+      outputTokens: 960,
+      createdAt: now - 262 * MIN,
+      finishedAt: now - 260 * MIN,
+    },
   ];
 }
 
@@ -297,6 +336,7 @@ const STEPS: Record<number, Step[]> = {
     tool("Run: npm run typecheck"),
     say("The migration and the model change are ready, not applied."),
   ],
+  41: [tool("grep(TODO|FIXME)"), tool("read(src/parser.ts)"), tool("read(src/config.ts)")],
   42: [tool("Read README.md"), tool("Search: --out"), tool("Read config.ts"), tool("Read api.md")],
   45: [tool("Run: git log --oneline v2.2.0..HEAD"), tool("Read CHANGELOG.md"), tool("Edit CHANGELOG.md")],
   44: [

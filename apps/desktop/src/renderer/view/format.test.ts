@@ -74,6 +74,10 @@ test("connectionLabel: every state, with the detail when there is one", () => {
   expect(connectionLabel({ state: "error", detail: "spawn EACCES" })).toBe("connection error: spawn EACCES");
 });
 
+test("connectionLabel: a Cursor account that cannot be started says agent", () => {
+  expect(connectionLabel({ state: "not-installed" }, "cursor")).toBe("agent not installed");
+});
+
 test("connectionLabel: a Gemini account that cannot be started says agy, not Claude Code", () => {
   expect(connectionLabel({ state: "not-installed" }, "antigravity")).toBe("agy not installed");
   expect(connectionLabel({ state: "not-installed" }, "claude")).toBe("Claude Code not installed");

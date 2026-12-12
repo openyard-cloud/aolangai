@@ -51,3 +51,31 @@ test("cleanAccount: a mode the account already has stored is accepted even if th
   expect(() => cleanAccount(gemini({ permissionMode: "plan" }), [], storedGemini)).not.toThrow();
   expect(() => cleanAccount(gemini({ permissionMode: "plan" }), [])).toThrow(/permission mode/i);
 });
+
+const cursor = (o: Partial<AccountInput> = {}): AccountInput => ({ name: "Cursor", provider: "cursor", accepting: false, allowedDirs: [], reservePct: 90, ...o });
+
+test("cleanAccount: a Cursor account is saved without a config dir and with no permission mode choice", () => {
+  const cleaned = cleanAccount(cursor({ configDir: "/tmp/not-for-agent" }), []);
+  expect(cleaned).toMatchObject({ provider: "cursor", name: "Cursor" });
+  expect(cleaned).not.toHaveProperty("configDir");
+  expect(() => cleanAccount(cursor({ permissionMode: "auto" }), [])).toThrow(/permission mode/i);
+  expect(() => cleanAccount(cursor({ permissionMode: "" }), [])).not.toThrow();
+});
+
+test("cleanAccount refuses a second Cursor account; a Gemini and a Cursor account may live together", () => {
+  const first: Account = { ...claude({ id: "u1", name: "Cursor" }), provider: "cursor" };
+  expect(() => cleanAccount(cursor({ name: "Cursor 2" }), [first])).toThrow("Only one Cursor account is supported");
+  const gem: Account = { ...claude({ id: "g1", name: "Gemini" }), provider: "antigravity" };
+  expect(() => cleanAccount(cursor(), [gem])).not.toThrow();
+  expect(() => cleanAccount(gemini(), [first])).not.toThrow();
+});
+
+test("cleanAccount refuses a provider this build does not know", () => {
+  expect(() => cleanAccount({ ...claude(), provider: "mystery" as never }, [])).toThrow('Unknown provider "mystery"');
+  expect(() => cleanAccount({ ...claude(), provider: "constructor" as never }, [])).toThrow('Unknown provider "constructor"');
+});
+
+test("cleanAccount: a stored account of an unknown provider does not break the config dir check of another", () => {
+  const odd: Account = { ...claude({ id: "o1", name: "Odd" }), provider: "mystery" as never };
+  expect(() => cleanAccount({ ...claude(), name: "Other", provider: "claude" }, [odd])).not.toThrow();
+});

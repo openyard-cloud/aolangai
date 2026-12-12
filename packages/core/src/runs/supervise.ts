@@ -4,7 +4,7 @@ import type { StreamReader } from "./claude-stream.js";
 
 /** What every worker run ends as, whichever CLI ran it. */
 export type WorkerOutcome = ClaudeOutcome;
-export type WorkerLabel = "claude" | "agy";
+export type WorkerLabel = "claude" | "agy" | "agent";
 
 export const KILL_GRACE_MS = 5_000;
 /** After the process exits, wait this long for its stdout to close before reading on without it (a leaked child may hold it). */
@@ -13,9 +13,11 @@ const MAX_TIMER_MS = 2 ** 31 - 1;
 const STDERR_KEEP = 4_000;
 const STDERR_SHOWN = 500;
 
-/** A run whose claude does not use the login of the account's config dir: its work is billed elsewhere. */
-export function foreignLoginMessage(source: string): string {
-  return `The worker is not running with this account's login (apiKeySource: ${source}). Check apiKeyHelper or the env section of that account's settings.json.`;
+/** A run whose worker does not use the account's own login: its work is billed elsewhere. The advice is the worker's own. */
+export function foreignLoginMessage(source: string, label: WorkerLabel = "claude"): string {
+  const head = `The worker is not running with this account's login (apiKeySource: ${source}).`;
+  if (label === "agent") return `${head} Remove CURSOR_API_KEY or GROK_BUILD_API_KEY from the environment the worker starts in, or log in with agent login.`;
+  return `${head} Check apiKeyHelper or the env section of that account's settings.json.`;
 }
 
 export function timeoutMessage(timeoutMs: number): string {
@@ -50,7 +52,7 @@ export function decideOutcome(f: OutcomeFacts): WorkerOutcome {
   const { sessionId, result: res } = f;
   const label = f.label ?? "claude";
   if (f.spawnError !== undefined) return { kind: "failed", error: `Could not run the ${label} command: ${f.spawnError}` };
-  if (f.foreignKeySource !== undefined) return { kind: "failed", error: foreignLoginMessage(f.foreignKeySource), sessionId };
+  if (f.foreignKeySource !== undefined) return { kind: "failed", error: foreignLoginMessage(f.foreignKeySource, label), sessionId };
   if (res?.kind === "limited") return res;
   if (f.stopReason && res?.kind !== "done") {
     return f.stopReason === "abort" ? { kind: "stopped", sessionId } : { kind: "failed", error: timeoutMessage(f.timeoutMs), sessionId };
@@ -69,7 +71,7 @@ function startTimer(onTimeout: () => void, ms: number): () => void {
 
 const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** What a run needs besides the process itself; `ClaudeRunRequest` and `AgyRunRequest` both carry it. */
+/** What a run needs besides the process itself; `ClaudeRunRequest`, `AgyRunRequest` and `CursorRunRequest` all carry it. */
 export interface SuperviseOptions {
   cwd: string;
   timeoutMs: number;

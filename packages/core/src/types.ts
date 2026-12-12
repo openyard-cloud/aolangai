@@ -1,9 +1,9 @@
-/** Which CLI runs an account: Claude Code, or Google's `agy` (shown as "Gemini (Antigravity)"). */
-export type Provider = "claude" | "antigravity";
+/** Which CLI runs an account: Claude Code, Google's `agy` (shown as "Gemini (Antigravity)"), or Cursor CLI `agent`. What differs lives in providers.ts. */
+export type Provider = "claude" | "antigravity" | "cursor";
 /** An account saved before providers existed has none and is a Claude account. */
 export const providerOf = (a: Pick<Account, "provider">): Provider => a.provider ?? "claude";
 
-/** An account (Claude Code or Gemini through agy) the dispatcher can run work on. */
+/** An account (Claude Code, Gemini through agy or Cursor through agent) the dispatcher can run work on. */
 export interface Account {
   id: string;
   name: string;
@@ -57,6 +57,8 @@ export interface AccountStatus {
   pollErrorAt?: number;
   limit?: AccountLimit;
   connection?: ConnectionStatus;
+  /** Cursor only: whether on-demand billing is on (runs may then cost money past the plan); from the last usage read. */
+  onDemand?: boolean;
 }
 
 export type RunStatus = "running" | "done" | "failed" | "stopped" | "limited";

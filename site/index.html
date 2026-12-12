@@ -235,7 +235,7 @@ footer a { color: var(--text); }
       <div class="still">
         <div class="window">
           <div class="titlebar"><div class="lights" aria-hidden="true"><i></i><i></i><i></i></div><span aria-hidden="true">aolangai</span></div>
-          <img src="overview.png" width="1440" height="1038" loading="lazy" alt="The aolangai window with sample data: the Gemini, Side project, Work and Personal accounts, each with quota bars (Gemini a weekly bar only) and open sessions; Gemini, Side project and Work list recent delegated runs, each marked with the account and session that asked for it, Personal has none yet and is over its reserve">
+          <img src="overview.png" width="1440" height="1227" loading="lazy" alt="The aolangai window with sample data: the Cursor, Gemini, Side project, Work and Personal accounts, each with quota bars (Cursor three monthly usage rows, Gemini a weekly bar only) and open sessions; Cursor, Gemini, Side project and Work list recent delegated runs, each marked with the account and session that asked for it, Personal has none yet and is over its reserve">
         </div>
         <p class="still-note">The live demo needs a screen at least 900 pixels wide; this is its main screen, with the same sample data. <a href="demo/index.html">Open the demo anyway</a></p>
       </div>
@@ -267,6 +267,10 @@ footer a { color: var(--text); }
           <p>Add a Gemini account, which runs through Google's Antigravity CLI (<code>agy</code>), and its lane shows its weekly quota. Tell Claude Code "give this to Gemini" and the command runs the work with <code>agy</code> on that account. Gemini is never chosen automatically, and a task never moves to or from it. <span class="limit">One Gemini account only. What a run out of Gemini quota looks like was not observed, so it may show as failed. A command not allowed in agy's <code>settings.json</code> is denied and ends the Gemini run early. Open <code>agy</code> sessions are not shown.</span></p>
         </article>
         <article class="card">
+          <h3>Cursor, when you name it</h3>
+          <p>Add a Cursor account, which runs through Cursor CLI (<code>agent</code>), and its lane shows its monthly usage. Tell Claude Code "give this to Cursor" and the command runs the work with <code>agent</code> on that account. Cursor is never chosen automatically, and a task never moves to or from it. <span class="limit">One Cursor account only. The usage numbers are read from a screen of <code>agent</code>, so a Cursor update can break them. A run out of credit was not observed, so it may show as failed. If you turn on on-demand billing in Cursor, runs past your plan cost money (the lane warns). A shell command not in <code>~/.cursor/cli-config.json</code> is refused and the run goes on. Cursor CLI is being renamed Grok Build, and an update may change the command. Open <code>agent</code> sessions are not shown.</span></p>
+        </article>
+        <article class="card">
           <h3>Who hands work to whom</h3>
           <p>Every run records which Claude Code session delegated it, shown on the lane as <b>from</b> that account and session, and as <b>Asked by</b> in the run's detail. The <b>Map</b> view draws an arrow from each account that asked to the account that did the work over the last 24 hours, with run counts; click a box or an arrow to see the sessions and their runs. Finished runs can be hidden from a lane with <b>×</b> or <b>Clear finished</b>; the Map still counts them.</p>
         </article>
@@ -281,9 +285,10 @@ footer a { color: var(--text); }
       <ul class="points measure">
         <li>The only <code>claude</code> it runs is the one you installed. Logging in goes through Claude's own <code>claude auth login</code>; aolangai never reads, stores or forwards a login token, and does not touch the Keychain.</li>
         <li>For a Gemini account it starts the <code>agy</code> you installed, to do the work you name it for and to read its weekly quota (<code>agy --output-format json -p /usage</code>). <code>agy</code> keeps its own Google login; aolangai does not read it.</li>
+        <li>For a Cursor account it starts the <code>agent</code> you installed: to do the work you name it for, to check the login (<code>agent status --format json</code>), and to read the monthly usage from the screen of the interactive <code>agent</code> under macOS <code>script</code>, in an empty folder of the app, at most every 15 minutes. <code>agent</code> keeps its own Cursor login; aolangai never reads Cursor's token and never calls Cursor's servers itself.</li>
         <li>In an account's config dir it touches only <code>settings.json</code>, to open it for you, and its own skill file. A file it did not create is never overwritten.</li>
         <li>To find open sessions it lists processes with <code>ps</code> and keeps the <code>claude</code> ones of your macOS user. It reads their environment, except for Claude desktop sessions, and uses exactly one value from it, <code>CLAUDE_CONFIG_DIR</code>; for three credential variable names it only checks whether the name is present. It also reads each session's working folder (with <code>lsof</code>) and, from Terminal, the tab's tty and title. To find the session that called it, the <code>aolangai</code> command asks <code>ps</code> about its own process and each of its parents in turn, and reads its own <code>CLAUDE_CONFIG_DIR</code>.</li>
-        <li>The app sends nothing anywhere itself. The only network use is the <code>claude</code> (and, for a Gemini account, the <code>agy</code>) you installed, under your own login: asking for quota, checking that an account is logged in, doing the work you delegate, and the Terminal sessions it opens for you.</li>
+        <li>The app sends nothing anywhere itself. The only network use is the <code>claude</code> (and, for a Gemini account, the <code>agy</code>, for a Cursor account, the <code>agent</code>) you installed, under your own login: asking for quota, checking that an account is logged in, doing the work you delegate, and the Terminal sessions it opens for you.</li>
       </ul>
       <p><a href="privacy.html">What the app reads and writes, in full</a></p>
       </div>
@@ -318,7 +323,7 @@ footer a { color: var(--text); }
           <h3>Check the requirements</h3>
           <ul>
             <li>macOS on Apple silicon.</li>
-            <li>Claude Code (<code>claude</code>) installed, with at least one Claude subscription account logged in. A <code>claude</code> installed under a Node version manager (nvm, fnm, volta, asdf) is found through your login shell's <code>PATH</code>; the <a href="https://github.com/openyard-cloud/aolangai/blob/main/docs/reference.md#install-and-setup">reference</a> has the details. For a Gemini account, also the Antigravity CLI (<code>agy</code>) logged in to your Google account.</li>
+            <li>Claude Code (<code>claude</code>) installed, with at least one Claude subscription account logged in. A <code>claude</code> installed under a Node version manager (nvm, fnm, volta, asdf) is found through your login shell's <code>PATH</code>; the <a href="https://github.com/openyard-cloud/aolangai/blob/main/docs/reference.md#install-and-setup">reference</a> has the details. For a Gemini account, also the Antigravity CLI (<code>agy</code>) logged in to your Google account. For a Cursor account, also Cursor CLI (<code>agent</code>) logged in to your Cursor account.</li>
             <li><code>git</code> (on a clean Mac: <code>xcode-select --install</code>).</li>
             <li>Node 22.13 or newer, only to build. The built app does not need Node.</li>
           </ul>

@@ -4,7 +4,7 @@ import { createRepos, type Repos } from "../store/repos.js";
 import type { Account } from "../types.js";
 import fs from "node:fs";
 import { createProviderFetch } from "./agy-usage.js";
-import { POLL_BACKOFF_MS, POLL_TIMEOUT_MS, QuotaPoller, markLimited, refreshQuota, refreshStale, type UsageFetch } from "./quota-poller.js";
+import { CURSOR_ASK_EVERY_MS, CURSOR_POLL_TIMEOUT_MS, POLL_BACKOFF_MS, POLL_TIMEOUT_MS, QuotaPoller, markLimited, refreshQuota, refreshStale, type UsageFetch } from "./quota-poller.js";
 
 const NOW = Date.parse("2026-11-15T10:28:00Z");
 // Same shape as the real response used in quota.test.ts.
@@ -638,5 +638,170 @@ describe("QuotaPoller: providers without a CLI", () => {
     expect(stored(repos, "c")).toBeUndefined();
     expect(stored(repos, "g")!.sevenDay).toBeDefined();
     expect(stored(repos, "g")!.pollError).toBeUndefined();
+  });
+});
+
+describe("Cursor accounts", () => {
+  // The panel text as the Cursor ask answers it (escapes already turned into line breaks).
+  const PANEL = fs.readFileSync(new URL("./fixtures/cursor-usage-panel.txt", import.meta.url), "utf8");
+  const JAN7 = new Date(2027, 0, 7).getTime(); // NOW is in November 2026: the next Jan 7, local midnight
+  const cursorRepos = (ids: string[] = []) => {
+    const repos = setup(ids);
+    repos.accounts.insert(account("u", { provider: "cursor" }));
+    return repos;
+  };
+  const MIN = 60_000;
+
+  test("the panel is read as Cursor's: Included, Auto and API rows and the on-demand setting are stored", async () => {
+    const repos = cursorRepos();
+    const res = await refreshQuota(repos, createProviderFetch({ agent: async () => PANEL }), repos.accounts.get("u")!, () => NOW);
+    expect(res.models).toEqual([
+      { name: "Included", usedPct: 1, resetsAt: JAN7 },
+      { name: "Auto", usedPct: 1, resetsAt: JAN7 },
+      { name: "API", usedPct: 0, resetsAt: JAN7 },
+    ]);
+    expect(res.onDemand).toBe(false);
+    expect(res.quotaAt).toBe(NOW);
+    expect(res.pollError).toBeUndefined();
+    expect(res.limit).toBeUndefined();
+    const on = await refreshQuota(repos, async () => PANEL.replace("Disabled", "Enabled"), repos.accounts.get("u")!, () => NOW + 1);
+    expect(on.onDemand).toBe(true);
+    const none = await refreshQuota(repos, async () => "Included 2% used", repos.accounts.get("u")!, () => NOW + 2);
+    expect(none.onDemand).toBeUndefined();
+  });
+
+  test("Included at 100 % with on-demand off: limited until the reset", async () => {
+    const repos = cursorRepos();
+    const res = await refreshQuota(repos, async () => PANEL.replace("Included        1% used", "Included        100% used"), repos.accounts.get("u")!, () => NOW);
+    expect(res.limit).toEqual({ message: "Out of included Cursor usage", until: JAN7, at: NOW });
+  });
+
+  test("an answer that is not the panel keeps the old numbers and says the usage could not be read", async () => {
+    const repos = cursorRepos();
+    const a = repos.accounts.get("u")!;
+    await refreshQuota(repos, async () => PANEL, a, () => NOW);
+    const res = await refreshQuota(repos, async () => "Usage\nsomething else", a, () => NOW + 1);
+    expect(res.pollError).toBe("Could not read Cursor usage");
+    expect(res.models).toHaveLength(3);
+    expect(res.onDemand).toBe(false);
+  });
+
+  test("an ask that fails with 'agent is not logged in' marks the account not-logged-in; a later good answer clears it", async () => {
+    const repos = cursorRepos();
+    const a = repos.accounts.get("u")!;
+    const res = await refreshQuota(repos, async () => Promise.reject(new Error("agent is not logged in")), a, () => NOW);
+    expect(res.pollError).toBe("Could not get quota: agent is not logged in");
+    expect(stored(repos, "u")!.connection).toEqual({ state: "not-logged-in", detail: "agent is not logged in", checkedAt: NOW });
+    await refreshQuota(repos, async () => PANEL, a, () => NOW + 1);
+    expect(stored(repos, "u")!.connection).toEqual({ state: "connected", checkedAt: NOW + 1 });
+  });
+
+  test("a Claude account rejecting with agent's words is not marked logged out (only the account's own CLI says so)", async () => {
+    const repos = setup(["c"]);
+    await refreshQuota(repos, async () => Promise.reject(new Error("agent is not logged in")), repos.accounts.get("c")!, () => NOW);
+    expect(stored(repos, "c")!.connection).toBeUndefined();
+  });
+
+  test("on-demand on and Included at 100 %: a run's rate-limit error does not block until the monthly reset (the usual 60 minutes), and a good read frees it", async () => {
+    const repos = cursorRepos();
+    const a = repos.accounts.get("u")!;
+    const onDemandFull = PANEL.replace("Included        1% used", "Included        100% used").replace("Disabled", "Enabled");
+    const read = await refreshQuota(repos, async () => onDemandFull, a, () => NOW);
+    expect(read.limit).toBeUndefined();
+    expect(read.onDemand).toBe(true);
+    markLimited(repos, "u", "429 Too Many Requests", NOW + 1);
+    expect(stored(repos, "u")!.limit).toEqual({ message: "429 Too Many Requests", at: NOW + 1 }); // no `until` from the full Included window
+    // an until that is set (as before the fix, or by another message) is cleared by the next panel read that is not blocked
+    repos.status.set({ ...stored(repos, "u")!, limit: { message: "429", until: JAN7, at: NOW + 1 } });
+    const after = await refreshQuota(repos, async () => onDemandFull, a, () => NOW + 2);
+    expect(after.limit).toBeUndefined();
+  });
+
+  test("on-demand off and Included at 100 %: a limited run still waits for the reset", async () => {
+    const repos = cursorRepos();
+    await refreshQuota(repos, async () => PANEL.replace("Included        1% used", "Included        100% used"), repos.accounts.get("u")!, () => NOW);
+    markLimited(repos, "u", "429 Too Many Requests", NOW + 1);
+    expect(stored(repos, "u")!.limit).toMatchObject({ until: JAN7 });
+  });
+
+  test("the ask has 45 s (it starts agent's screen), not the 15 s of the others", async () => {
+    expect(CURSOR_POLL_TIMEOUT_MS).toBe(45_000);
+    const repos = cursorRepos();
+    let signal: AbortSignal | undefined;
+    const pending = refreshQuota(repos, (_a, s) => ((signal = s), new Promise(() => {})), repos.accounts.get("u")!);
+    await vi.advanceTimersByTimeAsync(POLL_TIMEOUT_MS + 1);
+    expect(signal!.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(CURSOR_POLL_TIMEOUT_MS - POLL_TIMEOUT_MS);
+    expect(signal!.aborted).toBe(true);
+    expect((await pending).pollError).toBe("Could not get quota: timed out");
+  });
+
+  test("the poller asks Cursor at most every 15 minutes, while Claude is asked every minute", async () => {
+    expect(CURSOR_ASK_EVERY_MS).toBe(15 * MIN);
+    const repos = cursorRepos(["c"]);
+    const calls: string[] = [];
+    const fetch = createProviderFetch({ claude: async (a) => (calls.push(a.id), RESPONSE), agent: async (a) => (calls.push(a.id), PANEL) });
+    const poller = new QuotaPoller(repos, fetch);
+    poller.start(MIN);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(calls).toEqual(["c", "u"]);
+    await vi.advanceTimersByTimeAsync(14 * MIN);
+    expect(calls.filter((x) => x === "u")).toHaveLength(1);
+    expect(calls.filter((x) => x === "c")).toHaveLength(15);
+    await vi.advanceTimersByTimeAsync(MIN);
+    expect(calls.filter((x) => x === "u")).toHaveLength(2);
+    poller.stop();
+  });
+
+  test("an ask made elsewhere (Check, a run) counts: the poller waits 15 minutes from it", async () => {
+    const repos = cursorRepos();
+    repos.status.set({ accountId: "u", quotaAt: NOW - 5 * MIN });
+    const calls: string[] = [];
+    const poller = new QuotaPoller(repos, async (a) => (calls.push(a.id), PANEL));
+    poller.start(MIN);
+    await vi.advanceTimersByTimeAsync(9 * MIN);
+    expect(calls).toEqual([]);
+    await vi.advanceTimersByTimeAsync(MIN + 100);
+    expect(calls).toEqual(["u"]);
+    poller.stop();
+  });
+
+  test("a failed ask is not repeated for 15 minutes either", async () => {
+    const repos = cursorRepos();
+    const calls: string[] = [];
+    const poller = new QuotaPoller(repos, async (a) => (calls.push(a.id), "not the panel"));
+    poller.start(MIN);
+    await vi.advanceTimersByTimeAsync(14 * MIN);
+    expect(calls).toEqual(["u"]);
+    await vi.advanceTimersByTimeAsync(MIN + 100);
+    expect(calls).toEqual(["u", "u"]);
+    poller.stop();
+  });
+
+  test("an account marked not-logged-in is never asked by the poller", async () => {
+    const repos = cursorRepos();
+    repos.status.set({ accountId: "u", connection: { state: "not-logged-in", detail: "agent is not logged in", checkedAt: 1 } });
+    const calls: string[] = [];
+    const poller = new QuotaPoller(repos, async (a) => (calls.push(a.id), PANEL));
+    poller.start(MIN);
+    await vi.advanceTimersByTimeAsync(40 * MIN);
+    poller.stop();
+    expect(calls).toEqual([]);
+  });
+
+  test("refreshStale (before a run) also leaves Cursor alone for 15 minutes after an ask or a failure", async () => {
+    const repos = cursorRepos();
+    const a = repos.accounts.get("u")!;
+    const calls: string[] = [];
+    const fetch: UsageFetch = async (x) => (calls.push(x.id), PANEL);
+    repos.status.set({ accountId: "u", quotaAt: NOW - 10 * MIN });
+    await refreshStale(repos, fetch, [a], 2 * MIN, () => NOW);
+    expect(calls).toEqual([]);
+    repos.status.set({ accountId: "u", quotaAt: NOW - 16 * MIN });
+    await refreshStale(repos, fetch, [a], 2 * MIN, () => NOW);
+    expect(calls).toEqual(["u"]);
+    repos.status.set({ accountId: "u", quotaAt: NOW - 20 * MIN, pollError: "x", pollErrorAt: NOW - 10 * MIN });
+    await refreshStale(repos, fetch, [a], 2 * MIN, () => NOW);
+    expect(calls).toEqual(["u"]);
   });
 });

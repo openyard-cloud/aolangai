@@ -38,13 +38,14 @@ function setup(o: { plans?: boolean; refreshQuotaEveryMs?: number; explain?: (te
 const runOf = (s: AppState, id: number) => s.runs.find((r) => r.id === id);
 
 describe("the sample", () => {
-  test("four accounts with the sample names, modes and quota, one of them Gemini with a weekly window only", () => {
+  test("five accounts with the sample names, modes and quota, one Gemini with a weekly window only and one Cursor with monthly rows", () => {
     const s = sampleState(NOW);
     expect(s.accounts.map((a) => [a.name, a.accepting])).toEqual([
       ["Personal", false],
       ["Work", true],
       ["Side project", true],
       ["Gemini", true],
+      ["Cursor", true],
     ]);
     const status = (name: string) => s.statuses.find((x) => x.accountId === s.accounts.find((a) => a.name === name)!.id)!;
     expect(status("Personal").sevenDay?.usedPct).toBe(91);
@@ -54,13 +55,17 @@ describe("the sample", () => {
     expect(s.accounts.find((a) => a.name === "Gemini")).toMatchObject({ provider: "antigravity" });
     expect(s.accounts.find((a) => a.name === "Gemini")!.configDir).toBeUndefined();
     expect([status("Gemini").fiveHour, status("Gemini").sevenDay?.usedPct]).toEqual([undefined, 23]);
+    expect(s.accounts.find((a) => a.name === "Cursor")).toMatchObject({ provider: "cursor" });
+    expect(s.accounts.find((a) => a.name === "Cursor")!.configDir).toBeUndefined();
+    expect(status("Cursor").models?.map((m) => [m.name, m.usedPct])).toEqual([["Included", 1], ["Auto", 1], ["API", 0]]);
+    expect([status("Cursor").fiveHour, status("Cursor").sevenDay, status("Cursor").onDemand]).toEqual([undefined, undefined, false]);
     expect(s.app).toEqual({ packaged: true, openAtLogin: false, claudeFound: true, agyFound: true });
   });
 
-  test("one running run, three done (one of them on Gemini), one failed, one denied; Needs you shows the failed, the denied and the reserve", () => {
+  test("one running run, four done (one on Gemini, one on Cursor), one failed, one denied; Needs you shows the failed, the denied and the reserve", () => {
     const s = sampleState(NOW);
     const kinds = s.runs.map((r) => (r.status === "done" && r.denials?.length ? "denied" : r.status)).sort();
-    expect(kinds).toEqual(["denied", "done", "done", "done", "failed", "running"]);
+    expect(kinds).toEqual(["denied", "done", "done", "done", "done", "failed", "running"]);
     expect(needsYou(s, NOW).map((a) => a.kind).sort()).toEqual(["denied", "failed", "reserve"]);
     // newest first, as the real state
     expect(s.runs.map((r) => r.id)).toEqual([...s.runs.map((r) => r.id)].sort((a, b) => b - a));
@@ -79,12 +84,13 @@ describe("the sample", () => {
   test("callers: the runs name the open sessions that delegated them, one comes from a session that has closed, and one has none; the Map has edges to draw", () => {
     const s = sampleState(NOW);
     const label = (id: number) => callerOf(runOf(s, id)!, s)?.label;
-    expect([47, 46, 45, 44, 43].map(label)).toEqual([
+    expect([47, 46, 45, 44, 43, 41].map(label)).toEqual([
       "Personal · app",
       "Personal · notes",
       undefined,
       "Personal · notes",
       "Work · Terminal",
+      "Personal · notes",
     ]);
     const edges = mapEdges(s, NOW);
     expect(edges.length).toBeGreaterThanOrEqual(2);
@@ -112,7 +118,7 @@ describe("createDemoBridge", () => {
     const got = await bridge.invoke("getState");
     expect(got).toEqual(sample);
     got.accounts.length = 0;
-    expect((await bridge.invoke("getState")).accounts).toHaveLength(4);
+    expect((await bridge.invoke("getState")).accounts).toHaveLength(5);
   });
 
   test("toggling accepting pushes a state with the change", async () => {
@@ -137,7 +143,7 @@ describe("createDemoBridge", () => {
     const id = (name: string) => s.accounts.find((a) => a.name === name)!.id;
     await expect(bridge.invoke("deleteAccount", id("Work"))).rejects.toThrow("runs in progress");
     await bridge.invoke("deleteAccount", id("Personal"));
-    expect(last().accounts.map((a) => a.name)).toEqual(["Work", "Side project", "Gemini"]);
+    expect(last().accounts.map((a) => a.name)).toEqual(["Work", "Side project", "Gemini", "Cursor"]);
     expect(last().desktopAccountId).toBeUndefined();
   });
 

@@ -1,4 +1,4 @@
-import { limitedUntil, providerOf, usedPct, type AccountStatus, type Run } from "@aolangai/core";
+import { limitedUntil, providerInfo, usedPct, type AccountStatus, type Run } from "@aolangai/core";
 import type { AppState } from "../shared/api.js";
 
 export interface Notice {
@@ -30,7 +30,7 @@ function runNotice(r: Run, was: Run | undefined, next: AppState, limitedSeen: Se
 
 /**
  * Notices for what changed between two states: a run failed, hit a limit or finished with permission
- * denials; an account crossed from below to at-or-above its reserve (not a Gemini account: it runs only when named, so it has no reserve). Nothing for a normal `done`, for `stopped`,
+ * denials; an account crossed from below to at-or-above its reserve (not a Gemini or Cursor account: it runs only when named, so it has no reserve). Nothing for a normal `done`, for `stopped`,
  * or for anything already true in `prev`. An account whose quota was unknown in `prev` never counts as crossing.
  */
 export function noticesFor(prev: AppState, next: AppState): Notice[] {
@@ -43,7 +43,7 @@ export function noticesFor(prev: AppState, next: AppState): Notice[] {
     if (n) out.push(n);
   }
   for (const a of next.accounts) {
-    if (providerOf(a) === "antigravity") continue;
+    if (!providerInfo(a).reserve) continue; // named-only accounts have no reserve
     const was = usedPct(statusOf(prev, a.id));
     const now = usedPct(statusOf(next, a.id));
     if (was !== undefined && now !== undefined && was < a.reservePct && now >= a.reservePct) {
@@ -68,7 +68,7 @@ const oneLine = (s: string) => s.replace(/\s*[\r\n\t\u2028\u2029]+\s*/g, " ");
  * (`limited until 18 Nov HH:MM` when the limit ends on another day). An account without a plan reads
  * `<name>  cannot use its Claude plan` instead: its numbers are from before, and it takes no work until the plan is back.
  * Same rounding, clock and limit rule as the command's status text; no running count. Per-model windows are shown only when
- * there is no 5h or week window (a Gemini account reports its quota per model group), as `<name> N%`.
+ * there is no 5h or week window (a Gemini or Cursor account reports its quota per model or plan row), as `<name> N%`.
  */
 export function trayQuotaLines(state: AppState, now: number): string[] {
   return state.accounts.map((a) => {

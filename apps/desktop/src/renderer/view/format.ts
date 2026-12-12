@@ -1,5 +1,6 @@
 // Display-only helpers for the renderer. Nothing here may drive a decision (approval, routing): it only shapes text.
 import type { Provider } from "@aolangai/core";
+import { cliName } from "./provider.js";
 
 /**
  * The human-readable part of an error that crossed IPC: Electron wraps what the main process threw as
@@ -77,8 +78,8 @@ const CONNECTION_LABEL = {
   "not-installed": "Claude Code not installed",
   error: "connection error",
 } as const;
-/** The connection state of an account in words; `detail` (an error text) is appended when there is one. A Gemini account's CLI is agy, not Claude Code. */
+/** The connection state of an account in words; `detail` (an error text) is appended when there is one. An account of another provider names its own CLI (agy, agent), not Claude Code. */
 export function connectionLabel(c: { state: keyof typeof CONNECTION_LABEL; detail?: string }, provider: Provider = "claude"): string {
-  const label = provider === "antigravity" && c.state === "not-installed" ? "agy not installed" : CONNECTION_LABEL[c.state];
+  const label = provider !== "claude" && c.state === "not-installed" ? `${cliName(provider)} not installed` : CONNECTION_LABEL[c.state];
   return c.detail ? `${label}: ${c.detail}` : label;
 }

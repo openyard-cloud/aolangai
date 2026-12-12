@@ -231,3 +231,31 @@ test("a Gemini lane whose agy is missing says agy not installed", () => {
   expect(h).toContain("agy not installed");
   expect(h).not.toContain("Claude Code not installed");
 });
+
+test("a Cursor lane: Cursor tag, the Included, Auto and API rows, and the agent tooltip", () => {
+  const h = html({
+    accounts: [account({ name: "C", provider: "cursor" })],
+    statuses: [status({ models: [{ name: "Included", usedPct: 41 }, { name: "Auto", usedPct: 12 }, { name: "API", usedPct: 3 }], quotaAt: NOW })],
+  });
+  expect(h).toMatch(/<span class="lane-provider">Cursor<\/span>/);
+  for (const row of ["Included", "Auto", "API"]) expect(h).toContain(`<span class="quota-label">${row}</span>`);
+  expect(h).toContain('title="Open Terminal and run agent on this account"');
+  expect(h).not.toContain("over the reserve");
+  expect(h).not.toContain("On-demand billing is on");
+});
+
+test("a Cursor lane warns when on-demand billing is on, and only then", () => {
+  const cursor = [account({ name: "C", provider: "cursor" })];
+  const on = html({ accounts: cursor, statuses: [status({ models: [{ name: "Included", usedPct: 41 }], onDemand: true, quotaAt: NOW })] });
+  expect(on).toMatch(/<div class="lane-note warn">On-demand billing is on<\/div>/);
+  const off = html({ accounts: cursor, statuses: [status({ models: [{ name: "Included", usedPct: 41 }], onDemand: false, quotaAt: NOW })] });
+  expect(off).not.toContain("On-demand billing");
+  // a Claude account never shows it
+  expect(html({ accounts: [account()], statuses: [status({ onDemand: true })] })).not.toContain("On-demand billing");
+});
+
+test("a Cursor lane whose agent is missing says agent not installed", () => {
+  const h = html({ accounts: [account({ provider: "cursor" })], statuses: [status({ connection: { state: "not-installed", detail: "x", checkedAt: NOW } })] });
+  expect(h).toContain("agent not installed");
+  expect(h).not.toContain("Claude Code not installed");
+});

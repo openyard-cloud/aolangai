@@ -49,6 +49,15 @@ test("isStale: no numbers yet, or older than 5 minutes", () => {
   expect(isStale({ accountId: "p", quotaAt: NOW - 5 * 60_000 - 1 }, NOW)).toBe(true);
 });
 
+test("isStale: an account asked less often (Cursor, every 15 minutes) is old only 5 minutes after its ask; no value keeps 5 minutes", () => {
+  const every = 15 * 60_000;
+  expect(isStale({ accountId: "p", quotaAt: NOW - 20 * 60_000 }, NOW, every)).toBe(false);
+  expect(isStale({ accountId: "p", quotaAt: NOW - 20 * 60_000 - 1 }, NOW, every)).toBe(true);
+  expect(isStale({ accountId: "p" }, NOW, every)).toBe(true);
+  expect(isStale({ accountId: "p", quotaAt: NOW - 5 * 60_000 - 1 }, NOW, undefined)).toBe(true);
+  expect(isStale({ accountId: "p", quotaAt: NOW - 3 * 60_000 }, NOW, 60_000)).toBe(false); // a short ask interval never shortens it
+});
+
 test("usedPct: same result as core's usedPct (the renderer keeps its own copy)", () => {
   const samples: (AccountStatus | undefined)[] = [
     undefined,

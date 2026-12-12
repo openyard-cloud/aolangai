@@ -53,6 +53,8 @@ test("a node without a 5h window shows the first window with a number: Week, els
   const models = withStatus({ models: [{ name: "Gemini Models", usedPct: 96 }, { name: "Other", usedPct: 1 }] });
   expect(models).toMatch(/>Gemini… 96%</);
   expect(models).toMatch(/class="map-fill danger"/);
+  const cursor = withStatus({ models: [{ name: "Included", usedPct: 41 }, { name: "Auto", usedPct: 12 }, { name: "API", usedPct: 3 }] });
+  expect(cursor).toContain("Included 41%");
   // a 5h window wins over the others and keeps its bare percentage
   const both = withStatus({ fiveHour: { usedPct: 20 }, sevenDay: { usedPct: 90 } });
   expect(both).toMatch(/>20%</);

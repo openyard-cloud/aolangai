@@ -1,4 +1,5 @@
-import { providerOf, type Account, type AccountStatus, type Limits } from "../types.js";
+import { providerInfo } from "../providers.js";
+import { type Account, type AccountStatus, type Limits } from "../types.js";
 import { canonicalPath, isInside } from "../guards/paths.js";
 import { expandHome } from "./env.js";
 
@@ -56,7 +57,7 @@ function exclusionOf(c: Candidate, cwd: string, now: number, forced: boolean): E
   if (status?.connection?.state === "not-logged-in") return { ...base, reason: "not-logged-in" };
   if (status?.connection?.state === "no-plan") return { ...base, reason: "no-plan" };
   if (!folderAllowed(account, cwd)) return { ...base, reason: "folder" };
-  if (!forced && providerOf(account) === "antigravity") return { ...base, reason: "named-only" };
+  if (!forced && providerInfo(account).namedOnly) return { ...base, reason: "named-only" };
   const used = usedPct(status);
   if (!forced && used !== undefined && used >= account.reservePct) return { ...base, reason: "reserve" };
   return undefined;

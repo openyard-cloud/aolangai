@@ -103,7 +103,7 @@ export function MapView({ state, now, onOpenAccount }: MapViewProps) {
         </defs>
         {nodes.map((n) => {
           const lane = laneOf.get(n.id);
-          // The 5h window, else the first one with a number (a Gemini account has Week or per-model rows, no 5h).
+          // The 5h window, else the first one with a number (a Gemini or Cursor account has Week or per-model rows, no 5h).
           const rows = lane?.status ? quotaRows(lane.status, now).filter((r) => r.pct !== undefined) : [];
           const shown = rows.find((r) => r.label === "5h") ?? rows[0];
           const bar = shown && shown.label !== "5h" ? BAR_LABELLED : BAR;

@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { agyLoginOsascriptArgs, agyResumeOsascriptArgs, agyStartOsascriptArgs, focusTerminalOsascriptArgs, loginOsascriptArgs, openAppOutcome, osascriptOutcome, resumeOsascriptArgs, startOsascriptArgs, terminalTitlesOsascriptArgs } from "./login.js";
+import { agentLoginOsascriptArgs, agentResumeOsascriptArgs, agentStartOsascriptArgs, agyLoginOsascriptArgs, agyResumeOsascriptArgs, agyStartOsascriptArgs, focusTerminalOsascriptArgs, loginOsascriptArgs, openAppOutcome, osascriptOutcome, resumeOsascriptArgs, startOsascriptArgs, terminalTitlesOsascriptArgs } from "./login.js";
 
 test("own config dir: sets CLAUDE_CONFIG_DIR, shell-quoted", () => {
   expect(loginOsascriptArgs("/Users/x/Claude B", "/Users/x/.local/bin/claude")).toEqual([
@@ -216,4 +216,22 @@ test("agy: login runs agy itself, start runs it in the folder, resume continues 
 test("agy: a control character in the folder or the conversation id is refused", () => {
   expect(() => agyStartOsascriptArgs("agy", "/a\nb")).toThrow(/control characters/);
   expect(() => agyResumeOsascriptArgs("agy", "/a", "x\u0003")).toThrow(/control characters/);
+});
+
+test("agent: login runs `agent login`, start runs agent in the folder, resume continues the session; no CLAUDE_CONFIG_DIR anywhere", () => {
+  const script = (args: string[]) => args[1]!;
+  expect(script(agentLoginOsascriptArgs("/Users/x/.local/bin/agent"))).toBe(`tell application "Terminal" to do script "'/Users/x/.local/bin/agent' login"`);
+  expect(script(agentStartOsascriptArgs("/Users/x/.local/bin/agent", "/work/my project"))).toBe(`tell application "Terminal" to do script "cd '/work/my project' && '/Users/x/.local/bin/agent'"`);
+  expect(agentResumeOsascriptArgs("/Users/x/.local/bin/agent", "/work/my project", "sess-1")).toEqual([
+    "-e",
+    `tell application "Terminal" to do script "cd '/work/my project' && '/Users/x/.local/bin/agent' --resume 'sess-1'"`,
+    "-e",
+    'tell application "Terminal" to activate',
+  ]);
+  for (const args of [agentLoginOsascriptArgs("agent"), agentStartOsascriptArgs("agent", "/w"), agentResumeOsascriptArgs("agent", "/w", "s")]) expect(args.join(" ")).not.toContain("CLAUDE_CONFIG_DIR");
+});
+
+test("agent: a control character in the folder or the session id is refused", () => {
+  expect(() => agentStartOsascriptArgs("agent", "/a\nb")).toThrow(/control characters/);
+  expect(() => agentResumeOsascriptArgs("agent", "/a", "x\u0003")).toThrow(/control characters/);
 });

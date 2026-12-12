@@ -200,11 +200,12 @@ fieldset { border: 1px solid var(--border); border-radius: 6px; display: flex; f
 .toast.info { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }
 
 /* One grid for the whole block so every bar has the same length. */
-.quota { display: grid; grid-template-columns: 38px 1fr auto auto; align-items: center; column-gap: 6px; row-gap: 2px; padding: 4px 6px 2px; font-size: 11px; color: var(--muted); }
+.quota { display: grid; grid-template-columns: minmax(38px, auto) 1fr auto auto; align-items: center; column-gap: 6px; row-gap: 2px; padding: 4px 6px 2px; font-size: 11px; color: var(--muted); }
 .quota.stale .quota-row > *, .quota.stale .quota-meta { opacity: 0.5; }
 .quota-row { display: contents; }
 .quota-limit, .quota-meta { grid-column: 1 / -1; }
-.quota-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The label column grows to its longest label ("Included", "Week"), up to 9ch; a longer name is cut with an ellipsis. */
+.quota-label { max-width: 9ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .quota-bar { height: 5px; border-radius: 3px; background: var(--border); overflow: hidden; }
 .quota-fill { display: block; height: 100%; border-radius: 3px; background: var(--ok); }
 .quota-fill.warn { background: var(--warn); }

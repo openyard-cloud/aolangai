@@ -4,9 +4,12 @@ import { folderAllowed, selectAccount, usedPct, type Candidate, type Exclusion }
 import { canonicalPath } from "../guards/paths.js";
 import { markLimited, refreshStale, type UsageFetch } from "../status/quota-poller.js";
 import type { Repos } from "../store/repos.js";
-import { providerOf, type Account, type AccountStatus, type Caller, type ConnectionState, type Limits, type Run } from "../types.js";
+import { providerInfo } from "../providers.js";
+import type { Account, AccountStatus, Caller, ConnectionState, Limits, Run } from "../types.js";
+import { canAsk } from "../status/agy-usage.js";
 import { runAgy } from "./agy-run.js";
 import { NEST_ENV, runClaude } from "./claude-run.js";
+import { runCursor } from "./cursor-run.js";
 import { processStart, sweepDeadRuns, type ControlOptions } from "./control.js";
 import type { WorkerOutcome } from "./supervise.js";
 import { cut } from "./tool-text.js";
@@ -30,7 +33,7 @@ export interface DispatchRequest {
 export interface DispatchDeps {
   repos: Repos;
   /** Where each worker command is; a provider without a path is not installed and its accounts cannot take a run. */
-  paths: { claude?: string; agy?: string };
+  paths: { claude?: string; agy?: string; agent?: string };
   /** Asks an account for its quota; without it the stored numbers are used as they are. */
   fetch?: UsageFetch;
   env: NodeJS.ProcessEnv;
@@ -113,8 +116,10 @@ export async function dispatch(deps: DispatchDeps, req: DispatchRequest): Promis
       },
     };
     const exe = pathFor(deps, account);
-    if (!exe) throw new Error(`The ${providerOf(account) === "antigravity" ? "agy" : "claude"} command was not given to dispatch`);
-    const outcome = providerOf(account) === "antigravity" ? await runAgy({ ...base, agyPath: exe }) : await runClaude({ ...base, claudePath: exe });
+    const { cli } = providerInfo(account);
+    if (!exe) throw new Error(`The ${cli} command was not given to dispatch`);
+    const outcome =
+      cli === "agy" ? await runAgy({ ...base, agyPath: exe }) : cli === "agent" ? await runCursor({ ...base, agentPath: exe }) : await runClaude({ ...base, claudePath: exe });
     recordOutcome(deps, run.id, account, outcome);
   } catch (e) {
     recordCrash(deps, run, e);
@@ -127,7 +132,10 @@ export async function dispatch(deps: DispatchDeps, req: DispatchRequest): Promis
 }
 
 /** The command that runs this account's worker, when it is installed. */
-const pathFor = (deps: DispatchDeps, account: Account): string | undefined => (providerOf(account) === "antigravity" ? deps.paths.agy : deps.paths.claude);
+const pathFor = (deps: DispatchDeps, account: Account): string | undefined => {
+  const { cli } = providerInfo(account);
+  return cli === "none" ? undefined : deps.paths[cli];
+};
 
 /** Canonical folder (`~` expanded, symlinks resolved, no trailing slash); refuses a missing folder or a file. */
 function folderOf(input: string): string {
@@ -155,10 +163,14 @@ async function refreshCandidates(deps: DispatchDeps, fetch: UsageFetch, req: Dis
     if (req.account !== undefined) {
       const named = sameName(accounts, req.account);
       accounts = named.length === 1 ? named : []; // an unknown or ambiguous name is refused later, in order
+    } else {
+      // An unnamed run can never take a named-only account (Cursor, Gemini): asking it would only cost time.
+      accounts = accounts.filter((a) => !providerInfo(a).namedOnly);
     }
     const eligible = accounts.filter(
       // An account without a plan is still asked: numbers coming back is how a paid plan is noticed. One whose CLI is not installed is not.
-      (a) => a.accepting && pathFor(deps, a) !== undefined && repos.status.get(a.id)?.connection?.state !== "not-logged-in" && folderAllowed(a, cwd),
+      // A provider the fetch cannot ask about (no `has`: it asks them all) is left alone, so no error is stored on its accounts.
+      (a) => a.accepting && pathFor(deps, a) !== undefined && canAsk(fetch, a) && repos.status.get(a.id)?.connection?.state !== "not-logged-in" && folderAllowed(a, cwd),
     );
     await refreshStale(repos, fetch, eligible, limits.quotaStaleMs, deps.now);
   } catch {
@@ -218,7 +230,7 @@ function claim(deps: DispatchDeps, req: DispatchRequest, cwd: string, limits: Li
     primaryWorker: plan.primaryWorker,
     readOnly: req.readOnly === true,
     status: "running",
-    note: joinNotes(sel.note ?? quotaNote(status, limits, now), folderNote(running, cwd)),
+    note: joinNotes(sel.note ?? quotaNote(status, limits, now, sel.account), folderNote(running, cwd)),
     pid: deps.pid,
     pidStart: deps.pidStart,
     retryOf: req.retryOf,
@@ -254,16 +266,33 @@ function joinNotes(...notes: (string | undefined)[]): string | undefined {
   return present.length === 0 ? undefined : present.join(" · ");
 }
 
+const QUOTA_NOTE_MARGIN_MS = 5 * 60_000;
 const NO_NUMBERS = "No quota numbers for this account"; // same words as selectAccount's note
 
 /** Set when the chosen account has no numbers (e.g. --account), or its numbers could not be refreshed in time. */
-function quotaNote(s: AccountStatus | undefined, limits: Limits, now: number): string | undefined {
+function quotaNote(s: AccountStatus | undefined, limits: Limits, now: number, account: Account): string | undefined {
   if (!s || usedPct(s) === undefined) return NO_NUMBERS;
   if (s.quotaAt === undefined) return "Using old quota numbers, age unknown";
-  if (now - s.quotaAt <= limits.quotaStaleMs) return undefined;
+  // An account read only every so often (Cursor) is not old before its next read is due, plus the usual margin.
+  const every = providerInfo(account).askEveryMs;
+  if (now - s.quotaAt <= Math.max(limits.quotaStaleMs, every === undefined ? 0 : every + QUOTA_NOTE_MARGIN_MS)) return undefined;
   const d = new Date(s.quotaAt);
   const two = (n: number) => String(n).padStart(2, "0");
   return `Using old quota numbers from ${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
+/** What a failed run's error says about the account's connection, by the texts of its CLI. */
+function connectionAfterFailure(account: Account, error: string): ConnectionState | undefined {
+  switch (providerInfo(account).cli) {
+    case "agy":
+      return /authentication (required|failed)/i.test(error) ? "not-logged-in" : undefined;
+    case "agent":
+      return /not logged in|authentication required|please log in/i.test(error) ? "not-logged-in" : undefined;
+    case "none":
+      return undefined;
+    case "claude":
+      return /not logged in/i.test(error) ? "not-logged-in" : isNoPlanError(error) ? "no-plan" : undefined;
+  }
 }
 
 /** Writes the outcome, and what it says about the account, in one transaction. */
@@ -285,11 +314,8 @@ function recordOutcome(deps: DispatchDeps, runId: number, account: Account, out:
         break;
       case "failed": {
         repos.runs.update(runId, { status: "failed", error: out.error, sessionId, finishedAt: now });
-        // Each worker's own texts: Claude Code's mean nothing for agy, and agy's nothing for Claude Code.
-        const state: ConnectionState | undefined =
-          providerOf(account) === "antigravity"
-            ? /authentication (required|failed)/i.test(out.error) ? "not-logged-in" : undefined
-            : /not logged in/i.test(out.error) ? "not-logged-in" : isNoPlanError(out.error) ? "no-plan" : undefined;
+        // Each worker's own texts: Claude Code's mean nothing for agy or agent, and theirs nothing for Claude Code.
+        const state = connectionAfterFailure(account, out.error);
         if (state) {
           // Read now, not before the run: the poller or the app may have written this status meanwhile.
           const current = repos.status.get(accountId) ?? { accountId };

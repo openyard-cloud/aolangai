@@ -137,6 +137,11 @@ describe("selectAccount exclusions", () => {
     expect(chosen([g], "/work", "G")).toBe("G");
     expect(chosen([cand("A", 95), g])).toBeUndefined();
   });
+  it("a Cursor account is left out unless named", () => {
+    const c = cand("C", 0, { account: { provider: "cursor" } });
+    expect(pick([c])).toEqual({ ok: false, exclusions: [{ accountId: "C", name: "C", reason: "named-only" }] });
+    expect(chosen([c], "/work", "C")).toBe("C");
+  });
   it("a Gemini account never beats a Claude account without being named", () => {
     expect(chosen([cand("A", 50), cand("G", 0, { account: { provider: "antigravity" } })])).toBe("A");
   });

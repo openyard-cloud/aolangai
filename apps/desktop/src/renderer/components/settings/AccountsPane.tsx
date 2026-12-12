@@ -1,9 +1,13 @@
 import { useState } from "react";
 import type { Account, AccountStatus } from "@aolangai/core";
-import { providerOf } from "../../view/provider.js";
+import type { Provider } from "@aolangai/core";
+import { cliName, providerInfo, providerOf } from "../../view/provider.js";
 import { api, type Feedback } from "../../state/store.js";
 import { connectionLabel } from "../../view/format.js";
 import { AccountForm } from "./AccountForm.js";
+
+/** Where a provider's own CLI keeps its login and settings (shown in the row's tooltip). */
+const OWN_HOME: Partial<Record<Provider, string>> = { antigravity: "~/.gemini", cursor: "~/.cursor" };
 
 type Editing = { kind: "new" } | { kind: "edit"; id: string } | null;
 
@@ -25,8 +29,8 @@ export function AccountsPane({ accounts, statuses, desktopAccountId, feedback }:
           <div key={a.id} className="account-row">
             <div className="account-info">
               <div className="cell-name" title={a.name}>{a.name}</div>
-              {providerOf(a) === "antigravity" ? (
-                <div className="hint cell-clip" title="agy keeps its own login and settings in ~/.gemini">Gemini (Antigravity)</div>
+              {!providerInfo(a).claudeConfigDir ? (
+                <div className="hint cell-clip" title={OWN_HOME[providerOf(a)] ? `${cliName(providerOf(a))} keeps its own login and settings in ${OWN_HOME[providerOf(a)]}` : undefined}>{providerInfo(a).label}</div>
               ) : (
                 <div className="hint cell-clip" title={a.configDir ?? "~/.claude"}>{a.configDir ?? "~/.claude (default)"}</div>
               )}
@@ -52,7 +56,7 @@ export function AccountsPane({ accounts, statuses, desktopAccountId, feedback }:
         <p className="hint">The app cannot tell which account Claude desktop is logged in to. If you switch accounts in Claude desktop, change it here too.</p>
       </div>
       {editing === null && <div className="actions"><button className="primary" onClick={() => setEditing({ kind: "new" })}>Add account</button></div>}
-      {editing?.kind === "new" && <AccountForm geminiExists={accounts.some((a) => providerOf(a) === "antigravity")} onDone={() => setEditing(null)} />}
+      {editing?.kind === "new" && <AccountForm taken={new Set(accounts.map(providerOf))} onDone={() => setEditing(null)} />}
       {existing && <AccountForm key={existing.id} existing={existing} onDone={() => setEditing(null)} />}
     </div>
   );
